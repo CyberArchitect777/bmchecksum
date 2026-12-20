@@ -102,6 +102,51 @@ def start_upgrade_process(base_directory, message_destination=print):
         documentUnknownError(error, message_destination)
         return False
 
+def return_quick_guide():
+
+    """
+    Return a quick guide to every operation, for display in the graphical editions. It is kept
+    here so that every edition describes the operations in exactly the same way.
+    :return: The quick guide as a list of lines
+    """
+
+    return [
+        "BMChecksum quick guide",
+        "",
+        "Choose a directory, then press the button for the operation you want.",
+        "",
+        "Calculate All Checksums",
+        "  Creates MD5 and SHA-1 checksums for every file in the directory and all of its",
+        "  subdirectories, stored in the bm11-md5sums and bm11-sha1sums folders inside it.",
+        "  Existing checksums are never replaced, so running it again only adds checksums",
+        "  for files that do not have them yet.",
+        "",
+        "Calculate MD5 Checksums / Calculate SHA-1 Checksums",
+        "  The same as above, but creating only one type of checksum.",
+        "",
+        "Verify Checksums",
+        "  Checks every file against the checksums stored in the chosen directory. It reports",
+        "  files that have changed, files without checksums and checksums for missing files.",
+        "",
+        "Verify Checksums In All Direct Subfolders",
+        "  Runs Verify Checksums on each folder directly inside the chosen directory in turn.",
+        "",
+        "Seek And Verify All Checksums",
+        "  Searches the chosen directory and every folder below it for checksum data and",
+        "  verifies every set found, including sets that sit inside other sets.",
+        "",
+        "Seek And Verify Top Level Checksums",
+        "  As above, but once a set of checksum data is found, the folders below it are not",
+        "  searched, so only the outermost sets are verified. Files inside a nested set are",
+        "  still verified against the outer set's checksums.",
+        "",
+        "Upgrade Legacy Checksums",
+        "  Converts checksum version 1.0 data (bm-md5sums and bm-sha1sums) in the chosen",
+        "  directory to the current version 1.1, without recalculating any checksums.",
+        "",
+        "Lines starting with * report a problem that needs attention.",
+    ]
+
 def documentUnknownError(exception_error, message_destination=print):
         
         """
@@ -153,7 +198,22 @@ def verify_all_checksums_in_all_direct_subdirectories(base_directory, message_de
         documentUnknownError(error, message_destination)
         return False
 
-def verify_all_checksums_in_all_subdirectories(base_directory, message_destination=print):
+def verify_top_level_checksums_in_all_subdirectories(base_directory, message_destination=print):
+
+    """
+    Seeks out only the top level directories holding checksum data underneath and including the
+    base directory, and verifies each one in turn. Once a directory holding checksum data is
+    found, the directories below it are not searched, so checksum data nested inside another
+    directory's checksum data is not verified separately. The files it covers are still verified
+    as part of the outer directory's own checksums.
+    :param base_directory: The base directory to walk through
+    :param message_destination: The function to call to output the message
+    :return: As for verify_all_checksums_in_all_subdirectories
+    """
+
+    return verify_all_checksums_in_all_subdirectories(base_directory, message_destination, True)
+
+def verify_all_checksums_in_all_subdirectories(base_directory, message_destination=print, top_level_only=False):
 
     """
     Seeks out every directory holding checksum data underneath and including the base directory
@@ -161,10 +221,15 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
     announced as needing an upgrade and are not verified.
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
+    :param top_level_only: If True, directories below a directory holding checksum data are not
+    searched, so that only the top level directories holding checksum data are verified
     :return: True if checksum data was found and every directory holding it was verified without
     a single problem being found, otherwise False (including when legacy data was found, as
     those checksums have not been verified)
     """
+
+    # The wording of the messages reflects which directories are being sought out
+    directory_description = "top level directories" if top_level_only == True else "directories"
 
     try:
         # Use an extended-length path so that long paths are handled correctly on Windows
@@ -172,9 +237,9 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
 
         # Store current date and time for later use
         start_date = datetime.now()
-        output_message("Seeking out all directories holding checksum data...\n", message_destination)
+        output_message("Seeking out all " + directory_description + " holding checksum data...\n", message_destination)
         unreadable_directories = []
-        checksum_directories = find_checksum_directories(base_directory, unreadable_directories)
+        checksum_directories = find_checksum_directories(base_directory, unreadable_directories, top_level_only)
         if len(checksum_directories) == 0:
             report_unreadable_directories(unreadable_directories, base_directory, message_destination)
             output_message("No verification data could be found in any directory. Aborting...\n", message_destination)
@@ -209,13 +274,13 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
                 output_message("\nPlease use the upgrade option on each of these directories to bring them up to the current standard (checksum version 1.1).\n", message_destination)
             end_date = datetime.now()
             time_elapsed = end_date - start_date
-            output_message("Verification of all directories holding checksum data complete. " + str(directories_verified) + " directory(s) verified. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+            output_message("Verification of all " + directory_description + " holding checksum data complete. " + str(directories_verified) + " directory(s) verified. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
             return all_verified
     except Exception as error:
         documentUnknownError(error, message_destination)
         return False
 
-def find_checksum_directories(base_directory, unreadable_directories=None):
+def find_checksum_directories(base_directory, unreadable_directories=None, top_level_only=False):
 
     """
     Walk the base directory, including the base directory itself, and find every directory
@@ -223,6 +288,8 @@ def find_checksum_directories(base_directory, unreadable_directories=None):
     :param base_directory: The base directory to walk through
     :param unreadable_directories: An optional list that any directory which could not be read
     is added to, as an OSError, as checksum data inside it could not be looked for
+    :param top_level_only: If True, the directories below a directory holding checksum data are
+    not searched, so only the top level directories holding checksum data are found
     :return: A list of tuples holding the directory path, whether current checksum data was
     found and whether legacy checksum data was found
     """
@@ -236,6 +303,9 @@ def find_checksum_directories(base_directory, unreadable_directories=None):
         legacy_data_found = os.path.exists(os.path.join(root, "bm-md5sums")) or os.path.exists(os.path.join(root, "bm-sha1sums"))
         if current_data_found == True or legacy_data_found == True:
             checksum_directories.append((root, current_data_found, legacy_data_found))
+            # When only top level checksum data is wanted, search no further below this directory
+            if top_level_only == True:
+                dirs[:] = []
     return checksum_directories
 
 def return_display_path(directory, base_directory):

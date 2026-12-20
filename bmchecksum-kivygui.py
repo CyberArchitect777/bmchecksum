@@ -33,7 +33,7 @@ from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.clock import Clock
 
-Window.size = (950, 650)
+Window.size = (950, 700)
 
 Builder.load_string("""
 [FileListEntry@FloatLayout+TreeViewNode]:
@@ -98,7 +98,7 @@ class BMChecksumGUI(App):
 
         # doc_display = Label(text="Welcome to BMChecksum. Please select the required directory and then the calculate, verify or upgrade buttons to start.", size_hint_y=None, height=40, text_size=(725, None), halign="center", valign="center")
         doc_display = Label(
-            text="Welcome to BMChecksum. Please select the required directory and then the calculate, verify or upgrade buttons to start.",
+            text="Welcome to BMChecksum. Please select the required directory and then the calculate, verify or upgrade buttons to start. Press Help for a quick guide.",
             size_hint_y=None,
             height=40,
             halign="center",
@@ -131,17 +131,24 @@ class BMChecksumGUI(App):
 
         # Button panel
 
-        self.button_layout = GridLayout(cols=1)
+        # The button panel is given a larger share of the window than the default so that its
+        # five rows of buttons are each tall enough to read and press comfortably
+        self.button_layout = GridLayout(cols=1, size_hint_y=1.6)
 
         # Each button starts its operation through begin_operation, which runs on the interface thread
+        # The order on screen groups related operations together
         buttons = [
             ("Calculate All Checksums", lambda _: self.begin_operation(0)),
             ("Calculate MD5 Checksums", lambda _: self.begin_operation(1)),
             ("Calculate SHA-1 Checksums", lambda _: self.begin_operation(2)),
             ("Verify Checksums", lambda _: self.begin_operation(3)),
-            ("Verify Checksums In Subfolders", lambda _: self.begin_operation(4)),
-            ("Upgrade Legacy Checksums", lambda _: self.begin_operation(5)),
+            (
+                "Verify Checksums In All Direct Subfolders",
+                lambda _: self.begin_operation(4),
+            ),
             ("Seek And Verify All Checksums", lambda _: self.begin_operation(6)),
+            ("Seek And Verify Top Level Checksums", lambda _: self.begin_operation(7)),
+            ("Upgrade Legacy Checksums", lambda _: self.begin_operation(5)),
         ]
 
         # The first button sits on a row of its own stretched across the full width, with every
@@ -155,12 +162,19 @@ class BMChecksumGUI(App):
         self.action_buttons.append(first_button)
         self.button_layout.add_widget(first_button)
 
-        remaining_button_layout = GridLayout(cols=2, size_hint_y=3)
+        remaining_button_layout = GridLayout(cols=2, size_hint_y=4)
         for text, action in buttons[1:]:
             action_button = Button(text=text, font_size="14sp")
             action_button.bind(on_release=action)
             self.action_buttons.append(action_button)
             remaining_button_layout.add_widget(action_button)
+        # The help button takes the last place in the two column arrangement. It is not one of
+        # the operation buttons, so it is available whether or not a valid directory is chosen.
+        help_button = Button(text="Help", font_size="14sp")
+        help_button.bind(on_release=lambda _: self.show_quick_guide())
+        remaining_button_layout.add_widget(help_button)
+        # The help cannot be shown while an operation is running
+        self.directory_controls.append(help_button)
         self.button_layout.add_widget(remaining_button_layout)
 
         # Disable buttons initially
@@ -222,6 +236,10 @@ class BMChecksumGUI(App):
                 bmc.verify_all_checksums_in_all_subdirectories(
                     directory, self.update_output_display
                 )
+            elif button_index == 7:
+                bmc.verify_top_level_checksums_in_all_subdirectories(
+                    directory, self.update_output_display
+                )
         finally:
             # Always unlock the interface afterwards, on the interface thread. This is scheduled
             # after every message from the operation, so it runs once they are all displayed.
@@ -236,6 +254,13 @@ class BMChecksumGUI(App):
             widget.disabled = False
         # Only enable the buttons if the directory is still a valid one
         self.check_directory_validity(self.dir_input)
+
+    def show_quick_guide(self):
+        """
+        Shows the quick guide to every operation in the output display.
+        """
+        self.output_display.text = "\n".join(bmc.return_quick_guide()) + "\n"
+        self.scroll_container.scroll_y = 1
 
     def handle_window_close(self, *args):
         """

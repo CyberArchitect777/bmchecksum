@@ -110,6 +110,11 @@ def run_operation(button_index, directory, message_queue):
             bmc.verify_all_checksums_in_all_subdirectories(
                 directory, message_queue.put
             )
+        elif button_index == 7:
+            # Seek out and verify checksums in only the top level directories holding checksum data
+            bmc.verify_top_level_checksums_in_all_subdirectories(
+                directory, message_queue.put
+            )
     finally:
         # Always tell the interface that the operation is over, so that it is never left locked
         message_queue.put(OPERATION_FINISHED)
@@ -197,6 +202,17 @@ def handle_button_click(
     collect_messages(main_window, message_queue, output_display, finish_operation)
 
 
+def show_quick_guide(output_display):
+    """
+    Shows the quick guide to every operation in the output display.
+    :param output_display: The scrolled text widget to display output
+    """
+
+    output_display.delete(1.0, tk.END)
+    output_display.insert(tk.END, "\n".join(bmc.return_quick_guide()) + "\n")
+    output_display.see(1.0)
+
+
 def handle_window_close(main_window, operation_state):
     """
     Closes the application, first asking the user to confirm if an operation is still running,
@@ -226,7 +242,7 @@ def main():
 
     main_window = tk.Tk()
     main_window.title("BMChecksum version 0.3.2")
-    main_window.geometry("725x530")
+    main_window.geometry("725x575")
 
     # Add PNG image as an application icon
 
@@ -255,7 +271,7 @@ def main():
     # Set label to wrap as needed based on window size.
     doc_display = tk.Label(
         main_window,
-        text="Welcome to BMChecksum. Please select the required directory and then the calculate, verify or upgrade buttons to start.",
+        text="Welcome to BMChecksum. Please select the required directory and then the calculate, verify or upgrade buttons to start. Press Help for a quick guide.",
         wraplength=main_window.winfo_width() - 20,
         justify="center",
     )
@@ -277,7 +293,8 @@ def main():
     )
     browse_button.pack(side=tk.RIGHT, padx=5, pady=5)
     directory_textbox.pack(padx=5, pady=5, fill=tk.X, expand=True)
-    # The directory cannot be changed while an operation is running
+    # The directory cannot be changed, nor the help shown, while an operation is running.
+    # The help button is added to this list once it has been created.
     directory_controls = [directory_textbox, browse_button]
 
     # Records whether an operation is running, so that the interface can be locked meanwhile
@@ -290,21 +307,25 @@ def main():
 
     button_frame = tk.Frame(main_window)
     button_frame.grid(row=6, column=0, rowspan=4, padx=5, pady=5, sticky=tk.NSEW)
-    for cell in range(4):
+    for cell in range(5):
         button_frame.grid_rowconfigure(cell, weight=1)
         if cell < 2:
             button_frame.grid_columnconfigure(cell, weight=1)
+    # The operation buttons in the order they appear, each with the index of the operation it
+    # runs in run_operation. The order on screen groups related operations together.
+    button_operations = [
+        ("Calculate All Checksums", 0),
+        ("Calculate MD5 Checksums", 1),
+        ("Calculate SHA-1 Checksums", 2),
+        ("Verify Checksums", 3),
+        ("Verify Checksums In All Direct Subfolders", 4),
+        ("Seek And Verify All Checksums", 6),
+        ("Seek And Verify Top Level Checksums", 7),
+        ("Upgrade Legacy Checksums", 5),
+    ]
     # Button list for later access. Width set to 35 pixels minimum
     buttons = [
-        tk.Button(button_frame, width=35, text="Calculate All Checksums"),
-        tk.Button(button_frame, width=35, text="Calculate MD5 Checksums"),
-        tk.Button(button_frame, width=35, text="Calculate SHA-1 Checksums"),
-        tk.Button(button_frame, width=35, text="Verify Checksums"),
-        tk.Button(
-            button_frame, width=35, text="Verify Checksums In All Direct Subfolders"
-        ),
-        tk.Button(button_frame, width=35, text="Upgrade Legacy Checksums"),
-        tk.Button(button_frame, width=35, text="Seek And Verify All Checksums"),
+        tk.Button(button_frame, width=35, text=text) for text, _ in button_operations
     ]
 
     for index, button in enumerate(buttons):
@@ -323,7 +344,7 @@ def main():
                 sticky=tk.EW,
             )
         buttons[index].config(
-            command=lambda idx=index: handle_button_click(
+            command=lambda idx=button_operations[index][1]: handle_button_click(
                 idx,
                 main_window,
                 buttons,
@@ -333,6 +354,25 @@ def main():
                 operation_state,
             )
         )
+
+    # The help button takes the last place in the two column arrangement. It is not one of the
+    # operation buttons, so it is available whether or not a valid directory has been chosen.
+    help_button = tk.Button(
+        button_frame,
+        width=35,
+        text="Help",
+        command=lambda: show_quick_guide(output_display),
+    )
+    # It is placed exactly as the next operation button would be
+    help_position = len(buttons)
+    help_button.grid(
+        row=(help_position - 1) // 2 + 1,
+        column=(help_position - 1) % 2,
+        padx=5,
+        pady=5,
+        sticky=tk.EW,
+    )
+    directory_controls.append(help_button)
 
     # Disable buttons initially
     disable_interface_buttons(buttons, True)

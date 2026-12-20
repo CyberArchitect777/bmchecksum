@@ -46,6 +46,9 @@ def help():
         "-r = Seek out and verify file checksums in every directory holding checksum data, starting at the base directory"
     )
     print(
+        "-t = Seek out and verify file checksums in only the top level directories holding checksum data, starting at the base directory"
+    )
+    print(
         "-u = Upgrade checksums from checksum version 1.0 to the latest version (1.1)"
     )
     print("-h = Help")
@@ -87,6 +90,10 @@ def main():
             print(
                 "Please provide a base directory name to seek out and verify all checksums in\n"
             )
+        elif command == "-t":
+            print(
+                "Please provide a base directory name to seek out and verify top level checksums in\n"
+            )
         else:
             help()
         # A command without a base directory is not valid, whichever command it is
@@ -116,6 +123,10 @@ def main():
                 )
             elif command == "-r":
                 succeeded = bmc.verify_all_checksums_in_all_subdirectories(
+                    base_directory
+                )
+            elif command == "-t":
+                succeeded = bmc.verify_top_level_checksums_in_all_subdirectories(
                     base_directory
                 )
             else:
