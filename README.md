@@ -16,7 +16,11 @@ The latest version of the original software application was compatible with chec
 
 ### Latest stable release
 
-No packaged releases of the application have been created yet. However, the latest stable version (and indeed all versions of the application) can be found under the tags section of this repository here:-
+From version 0.4.0, each release is published on the releases page of this repository as a zip or tar.gz archive.
+
+https://github.com/CyberArchitect777/bmchecksum/releases
+
+Earlier versions were not packaged, but every version of the application can still be found under the tags section of this repository here:-
 
 https://github.com/CyberArchitect777/bmchecksum/tags
 
