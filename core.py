@@ -46,6 +46,7 @@ def start_upgrade_process(base_directory, message_destination=print):
     Upgrade version 1.0 checksums to version 1.1 if the older checksums are detected.
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
+    :return: True if the operation completed, False if an unknown error stopped it
     """
 
     # Ensure that any unknown errors are displayed to the user as part of the program execution
@@ -89,8 +90,10 @@ def start_upgrade_process(base_directory, message_destination=print):
             output_message("Checksum upgrade complete. " + str(files_processed) + " checksum files(s) upgraded. The operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
         else:
             output_message("No legacy BMChecksum files found.", message_destination)
+        return True
     except Exception as error:
         documentUnknownError(error, message_destination)
+        return False
 
 def documentUnknownError(exception_error, message_destination=print):
         
@@ -112,6 +115,8 @@ def verify_all_checksums_in_all_direct_subdirectories(base_directory, message_de
     Verifies all checksums found in all direct subdirectories in sequence
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
+    :return: True if every direct subdirectory was verified without a single problem being
+    found, otherwise False (including subdirectories holding no verification data)
     """
 
     try:
@@ -128,14 +133,18 @@ def verify_all_checksums_in_all_direct_subdirectories(base_directory, message_de
             if os.path.isdir(os.path.join(base_directory, entries)):
                 dir_list.append(entries)
         # For each directory in the list, verify the checksums
+        all_verified = True
         for directory in dir_list:
             output_message("Verifying files in directory: " + directory + "\n", message_destination)
-            start_verification_process(os.path.join(base_directory, directory), True, message_destination)
+            if start_verification_process(os.path.join(base_directory, directory), True, message_destination) != True:
+                all_verified = False
         end_date = datetime.now()
         time_elapsed = end_date - start_date
         output_message("Verification of all direct subdirectories complete. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+        return all_verified
     except Exception as error:
         documentUnknownError(error, message_destination)
+        return False
 
 def verify_all_checksums_in_all_subdirectories(base_directory, message_destination=print):
 
@@ -145,6 +154,9 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
     announced as needing an upgrade and are not verified.
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
+    :return: True if checksum data was found and every directory holding it was verified without
+    a single problem being found, otherwise False (including when legacy data was found, as
+    those checksums have not been verified)
     """
 
     try:
@@ -157,8 +169,10 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
         checksum_directories = find_checksum_directories(base_directory)
         if len(checksum_directories) == 0:
             output_message("No verification data could be found in any directory. Aborting...\n", message_destination)
+            return False
         else:
             directories_verified = 0
+            all_verified = True
             legacy_directories = []
             for directory, current_data_found, legacy_data_found in checksum_directories:
                 display_path = return_display_path(directory, base_directory)
@@ -169,10 +183,12 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
                     output_message("  These checksums need upgrading to the current standard and have not been verified.\n", message_destination)
                 if current_data_found == True:
                     output_message("Verifying files in directory: " + display_path + "\n", message_destination)
-                    start_verification_process(directory, True, message_destination)
+                    if start_verification_process(directory, True, message_destination) != True:
+                        all_verified = False
                     directories_verified += 1
             # Remind the user of every directory still holding legacy data so that none are overlooked
             if len(legacy_directories) > 0:
+                all_verified = False
                 output_message("Legacy checksum data was found in " + str(len(legacy_directories)) + " directory(s):", message_destination)
                 for legacy_directory in legacy_directories:
                     output_message("* " + legacy_directory, message_destination)
@@ -180,8 +196,10 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
             end_date = datetime.now()
             time_elapsed = end_date - start_date
             output_message("Verification of all directories holding checksum data complete. " + str(directories_verified) + " directory(s) verified. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+            return all_verified
     except Exception as error:
         documentUnknownError(error, message_destination)
+        return False
 
 def find_checksum_directories(base_directory):
 
@@ -225,6 +243,8 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
     :param absolute_path: The absolute base path to walk through
     :param omit_statistics: Whether to omit the statistics at the end of the verification process
     :param message_destination: The function to call to output the message
+    :return: True if verification data was found and no problems at all were found, otherwise
+    False (including when no verification data could be found)
     """
 
     try:
@@ -242,6 +262,7 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
         # If neither checksum folder is present, abort the verification process        
         if md5_present == 0 and sha1_present == 0:
             output_message("No verification data could be found. Aborting...\n", message_destination)
+            return False
         else:
             # Store current date and time for later use if omit_statistics is False
             if omit_statistics == False:
@@ -253,11 +274,18 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
             processed = [0, 0, 0, 0]
             for file_path in file_paths:
                 processed[0] += 1
-                # Calculate the checksums of the current file based on the checksum directories available
+                # Calculate the checksums of the current file based on the checksum directories available.
+                # Both checksums are calculated from a single read of the file where both are needed.
+                algorithms = []
                 if md5_present == 1:
-                    file_md5 = calculate_checksum(file_path, "md5")
+                    algorithms.append("md5")
                 if sha1_present == 1:
-                    file_sha1 = calculate_checksum(file_path, "sha1")
+                    algorithms.append("sha1")
+                file_checksums = calculate_checksums(file_path, algorithms)
+                if md5_present == 1:
+                    file_md5 = file_checksums["md5"]
+                if sha1_present == 1:
+                    file_sha1 = file_checksums["sha1"]
                 # Calculate the relative paths of the files
                 relative_path = os.path.relpath(file_path, absolute_path)
                 if md5_present == 1:
@@ -325,29 +353,33 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
             elif omit_statistics == True and error_flag == True:
                 # Insert a new line to make the display better
                 output_message("", message_destination)
+            # Every problem found adds to the error count, so a count of zero means a clean verification
+            return processed[3] == 0
     except Exception as error:
         documentUnknownError(error, message_destination)
+        return False
 
 def return_human_readable_time_elapsed(time_elapsed):
     
     """
-    Read in the time in the format hh:mm:ss.000000 and return a human-readable string.
-    :param time_elapsed: The time elapsed in the format hh:mm:ss.000000
+    Convert an elapsed time into a human-readable string of hours, minutes and seconds.
+    Hours are not capped at 24, so operations lasting a day or more are shown in hours.
+    :param time_elapsed: The time elapsed as a datetime.timedelta
     :return: A human-readable string of the time elapsed
     """
 
-    # Split up the elapsed time into hours, minutes and seconds
-    time_elapsed = str(time_elapsed).split(":")
-    # Ensure all numbers are rounded to the nearest integer
-    for i in range(len(time_elapsed)):
-        time_elapsed[i] = str(round(float(time_elapsed[i])))
+    # Round the whole elapsed time to the nearest second before splitting it up, so that no
+    # part can ever be rounded up to 60
+    total_seconds = round(time_elapsed.total_seconds())
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
     # Only show the hours and minutes if they are more than zero
-    if int(time_elapsed[0]) > 0:
-        return time_elapsed[0] + " hours, " + time_elapsed[1] + " minutes and " + time_elapsed[2] + " seconds."
-    elif int(time_elapsed[1]) > 0:
-        return time_elapsed[1] + " minutes and " + time_elapsed[2] + " seconds."
+    if hours > 0:
+        return str(hours) + " hours, " + str(minutes) + " minutes and " + str(seconds) + " seconds."
+    elif minutes > 0:
+        return str(minutes) + " minutes and " + str(seconds) + " seconds."
     else:
-        return time_elapsed[2] + " seconds."
+        return str(seconds) + " seconds."
 
 def start_checksum_process(absolute_path, mode, message_destination=print):
     
@@ -359,6 +391,7 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
     1 = MD5 only
     2 = SHA-1 only
     :param message_destination: The function to call to output the message
+    :return: True if the operation completed, False if an unknown error stopped it
     """
 
     try:
@@ -388,10 +421,18 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
         files_processed = 0
         for file_path in file_paths:
             checksum_written = False
+            # Calculate the checksums required by the mode. Both checksums are calculated from a
+            # single read of the file where both are needed.
+            algorithms = []
             if mode == 0 or mode == 1:
-                md5_checksum = calculate_checksum(file_path, "md5")
+                algorithms.append("md5")
             if mode == 0 or mode == 2:
-                sha1_checksum = calculate_checksum(file_path, "sha1")
+                algorithms.append("sha1")
+            file_checksums = calculate_checksums(file_path, algorithms)
+            if mode == 0 or mode == 1:
+                md5_checksum = file_checksums["md5"]
+            if mode == 0 or mode == 2:
+                sha1_checksum = file_checksums["sha1"]
             # Calculate the relative paths of the files and directories
             relative_path = os.path.relpath(file_path, absolute_path)
             relative_dir_path = os.path.relpath(os.path.dirname(file_path), absolute_path)
@@ -420,8 +461,10 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
         end_date = datetime.now()
         time_elapsed = end_date - start_date
         output_message("\nChecksum calculation complete. " + str(files_processed) + " files(s) checksummed. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+        return True
     except Exception as error:
         documentUnknownError(error, message_destination)
+        return False
 
 def create_file_list(absolute_path):
     
@@ -441,25 +484,47 @@ def create_file_list(absolute_path):
                 file_paths.append(os.path.join(root, file))
     return file_paths
 
-def calculate_checksum(file_path, algorithm):
-    
+# The amount of data read from a file at a time when calculating checksums. The size of the
+# chunks has no effect on the checksums produced, only on how quickly files are read.
+CHECKSUM_READ_CHUNK_SIZE = 1024 * 1024
+
+def calculate_checksums(file_path, algorithms):
+
     """
-    Calculate the checksum of a file using the specified algorithm.
-    
+    Calculate the checksums of a file using one or more algorithms in a single read of the file,
+    so that a file is only read once no matter how many checksums are required from it.
+
     :param file_path: Path to the file
-    :param algorithm: Hashing algorithm to use ("md5" or "sha1")
-    :return: Checksum of the file    
+    :param algorithms: List of hashing algorithms to use ("md5" and/or "sha1")
+    :return: Dictionary mapping each requested algorithm to the checksum of the file
     """
-    
-    if algorithm == "md5":
-        file_hash = hashlib.md5()
-    elif algorithm == "sha1":
-        file_hash = hashlib.sha1()
+
+    file_hashes = {}
+    for algorithm in algorithms:
+        if algorithm == "md5":
+            file_hashes[algorithm] = hashlib.md5()
+        elif algorithm == "sha1":
+            file_hashes[algorithm] = hashlib.sha1()
+        else:
+            raise ValueError("Unsupported checksum algorithm: " + str(algorithm))
 
     with open(file_path, "rb") as file:
-        for file_chunk in iter(lambda: file.read(4096), b""):
-            file_hash.update(file_chunk)
-    return file_hash.hexdigest()
+        for file_chunk in iter(lambda: file.read(CHECKSUM_READ_CHUNK_SIZE), b""):
+            for file_hash in file_hashes.values():
+                file_hash.update(file_chunk)
+    return {algorithm: file_hash.hexdigest() for algorithm, file_hash in file_hashes.items()}
+
+def calculate_checksum(file_path, algorithm):
+
+    """
+    Calculate the checksum of a file using the specified algorithm.
+
+    :param file_path: Path to the file
+    :param algorithm: Hashing algorithm to use ("md5" or "sha1")
+    :return: Checksum of the file
+    """
+
+    return calculate_checksums(file_path, [algorithm])[algorithm]
 
 def output_message(message, output_destination=print):
 

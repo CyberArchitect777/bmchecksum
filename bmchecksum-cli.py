@@ -48,7 +48,13 @@ def help():
     print(
         "-u = Upgrade checksums from checksum version 1.0 to the latest version (1.1)"
     )
-    print("-h = Help\n")
+    print("-h = Help")
+    print("\nExit status:")
+    print("\n0 = The operation completed and, when verifying, every file matched its checksums")
+    print("1 = The command or base directory given was not valid")
+    print(
+        "2 = Problems were found while verifying, no verification data was found, or the operation could not complete\n"
+    )
 
 
 def main():
@@ -83,30 +89,40 @@ def main():
             )
         else:
             help()
-            sys.exit(1)
+        # A command without a base directory is not valid, whichever command it is
+        sys.exit(1)
     else:
         command = sys.argv[1]
         base_directory = bmc.use_extended_length_path(sys.argv[2])
         if not os.path.exists(base_directory):
             print("Please provide a valid base directory path\n")
+            sys.exit(1)
         else:
+            # Each operation reports whether it completed (and, when verifying, whether every
+            # file matched its checksums) so that the exit status can tell scripts the outcome
             if command == "-c":
-                bmc.start_checksum_process(base_directory, 0)
+                succeeded = bmc.start_checksum_process(base_directory, 0)
             elif command == "-cm":
-                bmc.start_checksum_process(base_directory, 1)
+                succeeded = bmc.start_checksum_process(base_directory, 1)
             elif command == "-cs":
-                bmc.start_checksum_process(base_directory, 2)
+                succeeded = bmc.start_checksum_process(base_directory, 2)
             elif command == "-v":
-                bmc.start_verification_process(base_directory, False)
+                succeeded = bmc.start_verification_process(base_directory, False)
             elif command == "-u":
-                bmc.start_upgrade_process(base_directory)
+                succeeded = bmc.start_upgrade_process(base_directory)
             elif command == "-s":
-                bmc.verify_all_checksums_in_all_direct_subdirectories(base_directory)
+                succeeded = bmc.verify_all_checksums_in_all_direct_subdirectories(
+                    base_directory
+                )
             elif command == "-r":
-                bmc.verify_all_checksums_in_all_subdirectories(base_directory)
+                succeeded = bmc.verify_all_checksums_in_all_subdirectories(
+                    base_directory
+                )
             else:
                 help()
                 sys.exit(1)
+            if succeeded != True:
+                sys.exit(2)
 
 
 if __name__ == "__main__":
