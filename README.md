@@ -2,7 +2,7 @@
 ## By Barrie Millar
 ### A file hashing program to store and later verify the checksums of files
 
-### Version 0.3.2
+### Version 0.4.0
 
 ## Introduction
 
@@ -20,13 +20,15 @@ No packaged releases of the application have been created yet. However, the late
 
 https://github.com/CyberArchitect777/bmchecksum/tags
 
-To run version 0.3.2, the standard Python 3 interpreter must be installed and available. The BMChecksum compressed archive should then be extracted to a new directory. The follwing files should be run based on the application that the user wishes to run.
+To run version 0.4.0, the standard Python 3 interpreter must be installed and available. The BMChecksum compressed archive should then be extracted to a new directory. The following files should be run based on the application that the user wishes to run.
 
 `python3 bmchecksum-cli.py` - To run the command-line version of the program (best done from a command-line interpreter). As the command-line version works via parameters, the instructions printed by this command will help the user proceed further.
 
 `python3 bmchecksum-tkgui.py`- To run the Tkinter GUI version.
 
 `python3 bmchecksum-kivygui.py` - To run the Kivy GUI version. An additional set of requirements must be installed to use this via `pip install -r requirements-kivygui.txt`.
+
+Both GUI versions include a "Help" button that prints a quick guide to every operation.
 
 ### Latest source code
 
@@ -35,7 +37,7 @@ To acquire and run the latest source code, the following can be done.
 - If needed, download Git and install it.
 - If needed, download the standard Python 3 interpreter and install it.
 - Create a new directory and open a command-line terminal in this location. 
-- Run the following to download this game repository:-
+- Run the following to download this repository:-
 
     `git clone https://github.com/CyberArchitect777/bmchecksum.git`
 
@@ -51,13 +53,33 @@ To acquire and run the latest source code, the following can be done.
 
     `python3 bmchecksum-kivygui.py`
 
+### Command-line usage
+
+The command-line version is run as `python3 bmchecksum-cli.py <command> <base directory>`, using one of the following commands:-
+
+- `-c` - Create all checksums for all subdirectories in the base directory
+- `-cm` - Create only MD5 checksums for all subdirectories in the base directory
+- `-cs` - Create only SHA-1 checksums for all subdirectories in the base directory
+- `-v` - Verify file checksums in all subdirectories based on those found in the base directory
+- `-s` - Verify file checksums in all direct subdirectories found in the base directory
+- `-r` - Seek out and verify file checksums in every directory holding checksum data, starting at the base directory
+- `-t` - Seek out and verify file checksums at only the highest level in each directory branch holding checksum data, starting at the base directory
+- `-u` - Upgrade checksums from checksum version 1.0 to the latest version (1.1)
+- `-h` - Help
+
+When it finishes, the command-line version returns an exit status that scripts and scheduled tasks can check:-
+
+- `0` - The operation completed successfully. When verifying, every file also matched the checksum.
+- `1` - The command or base directory given was not valid.
+- `2` - Problems were found while verifying, no verification data was found, or the operation could not complete. This includes any file or directory that could not be read.
+
 ## Repository
 
 The GitHub repository is [here](https://github.com/CyberArchitect777/bmchecksum)
 
-The main development branch is located in the root directory. All versions of this software are tagged and can also be acquired with Git. An example of how to do this with the v0.3.2 codebase is:-
+The main development branch is located in the root directory. All versions of this software are tagged and can also be acquired with Git. An example of how to do this with the v0.4.0 codebase is:-
 
-`git checkout v0.3.2`
+`git checkout v0.4.0`
 
 ## Technical
 
@@ -68,6 +90,21 @@ This program was created using the following technologies:
 - Python 3
 
 ### BM-Checksum Versions
+
+0.4.0 - 20th of December, 2026
+
+* Added an option to all three editions to seek out and verify the checksums in only the top level directories holding checksum data. Once checksum data is found, the directories below it are not searched (`-t` on the command-line).
+* Added a "Help" button to both GUI editions, which prints a quick guide to every operation.
+* Files and directories that cannot be read are now reported, with the reason, and the operation carries on with everything else instead of stopping. Previously, directories that could not be read were skipped without any warning.
+* The command-line edition now returns an exit status of 0 for success, 1 for an invalid command or directory and 2 when problems were found.
+* Files are now read only once when both MD5 and SHA-1 checksums are needed, making operations faster. Larger chunking is also used to speed things up.
+* Checksum calculation no longer reads files that already have all their checksums (new checksums were not written before in this scenario, so this was only a performance issue).
+* The Tkinter GUI now stays responsive during long operations. In both GUI editions, the directory cannot be changed while an operation runs, and closing the window during an operation asks for confirmation first.
+* Resolved an error at the end of operations lasting 24 hours or more, and elapsed times can no longer be shown as 60 seconds or 60 minutes.
+* A partly written checksum file is now removed if writing it fails, so it cannot be mistaken for a genuine checksum later.
+* Resolved an issue where upgrading legacy checksums could overwrite and lose a checksum when a directory held files whose names differed only by a .md5 or .sha1 ending.
+* Folders whose names only begin with bm11-md5sums or bm11-sha1sums (such as bm11-md5sums-old) are now checksummed as ordinary folders. Existing checksum data will report their files as having missing checksums until the calculation is run again.
+* The two GUI editions now use the same button names.
 
 0.3.2 - 12th of September, 2026
 

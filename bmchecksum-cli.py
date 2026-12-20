@@ -66,7 +66,7 @@ def main():
     """
 
     print("\nBMChecksum")
-    print("Version 0.3.2")
+    print("Version 0.4.0")
     print("\nPython Edition")
     print("By Barrie Millar")
     print("A file hashing program to store and later verify the checksums of files\n")

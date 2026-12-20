@@ -46,8 +46,8 @@ def start_upgrade_process(base_directory, message_destination=print):
     Upgrade version 1.0 checksums to version 1.1 if the older checksums are detected.
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
-    :return: True if the operation completed, False if an unknown error stopped it or a
-    directory of checksums could not be read
+    :return: True if the operation completed, False if an unknown error stopped it, a
+    directory of checksums could not be read or a checksum file could not be upgraded
     """
 
     # Ensure that any unknown errors are displayed to the user as part of the program execution
@@ -65,6 +65,8 @@ def start_upgrade_process(base_directory, message_destination=print):
             start_date = datetime.now()
             files_processed = 0
             unreadable_directories = []
+            # Checksum files that could not be given their new extension
+            files_not_upgraded = 0
             # Check for existing MD5 current version checksum directories
             if os.path.exists(os.path.join(base_directory, "bm11-md5sums")):
                 output_message("Current version of MD5 checksum data found. Skipping MD5 checksum upgrade...\n", message_destination)
@@ -73,10 +75,10 @@ def start_upgrade_process(base_directory, message_destination=print):
                 # Rename the bm-md5sums directory to bm11-md5sums
                 os.rename(os.path.join(base_directory, "bm-md5sums"), os.path.join(base_directory, "bm11-md5sums"))
                 file_paths = create_file_list(os.path.join(base_directory, "bm11-md5sums"), unreadable_directories)
-                for file_path in file_paths:
-                    # Rename the files in the new bm11-md5sums directory to have an .md5 extension
-                    os.rename(file_path, file_path + ".md5")
-                    files_processed += 1
+                # Rename the files in the new bm11-md5sums directory to have an .md5 extension
+                renamed, not_renamed = add_extension_to_checksum_files(file_paths, ".md5", base_directory, message_destination)
+                files_processed += renamed
+                files_not_upgraded += not_renamed
             # Check for existing SHA-1 current version checksum directories
             if os.path.exists(os.path.join(base_directory, "bm11-sha1sums")):
                 output_message("Current version of SHA-1 checksum data found. Skipping SHA-1 checksum upgrade...\n", message_destination)
@@ -84,9 +86,9 @@ def start_upgrade_process(base_directory, message_destination=print):
                 output_message("Upgrading legacy SHA-1 checksums to current format...\n", message_destination)
                 os.rename(os.path.join(base_directory, "bm-sha1sums"), os.path.join(base_directory, "bm11-sha1sums"))
                 file_paths = create_file_list(os.path.join(base_directory, "bm11-sha1sums"), unreadable_directories)
-                for file_path in file_paths:
-                    os.rename(file_path, file_path + ".sha1")
-                    files_processed += 1
+                renamed, not_renamed = add_extension_to_checksum_files(file_paths, ".sha1", base_directory, message_destination)
+                files_processed += renamed
+                files_not_upgraded += not_renamed
             end_date = datetime.now()
             time_elapsed = end_date - start_date
             output_message("Checksum upgrade complete. " + str(files_processed) + " checksum files(s) upgraded. The operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
@@ -94,6 +96,9 @@ def start_upgrade_process(base_directory, message_destination=print):
             if len(unreadable_directories) > 0:
                 report_unreadable_directories(unreadable_directories, base_directory, message_destination)
                 output_message("\nThe checksum files inside the directories listed above have not been upgraded and need upgrading by hand.\n", message_destination)
+            if files_not_upgraded > 0:
+                output_message(str(files_not_upgraded) + " checksum file(s) listed above could not be upgraded and have been left as they were. They need upgrading by hand.\n", message_destination)
+            if len(unreadable_directories) > 0 or files_not_upgraded > 0:
                 return False
         else:
             output_message("No legacy BMChecksum files found.", message_destination)
@@ -101,6 +106,39 @@ def start_upgrade_process(base_directory, message_destination=print):
     except Exception as error:
         documentUnknownError(error, message_destination)
         return False
+
+def add_extension_to_checksum_files(file_paths, extension, base_directory, message_destination=print):
+
+    """
+    Add the checksum version 1.1 extension to every version 1.0 checksum file listed, without ever
+    replacing an existing file. In version 1.0 a checksum file has the same name as the file it
+    belongs to, so original files named, for example, "photo" and "photo.md5" have checksum files
+    with those same names. The longest names are therefore renamed first, so that "photo.md5"
+    has become "photo.md5.md5" before "photo" takes the name "photo.md5". Should a new name still
+    be taken by anything at all, the checksum file is reported and left as it is.
+    :param file_paths: The checksum files to rename
+    :param extension: The extension to add, ".md5" or ".sha1"
+    :param base_directory: The base directory the reported paths are shown relative to
+    :param message_destination: The function to call to output the message
+    :return: A tuple of the number of files renamed and the number that could not be renamed
+    """
+
+    renamed = 0
+    not_renamed = 0
+    # Longest first, as a name with the extension added is always longer than the name without it
+    for file_path in sorted(file_paths, key=len, reverse=True):
+        new_file_path = file_path + extension
+        if os.path.lexists(new_file_path):
+            output_message("* Unable to upgrade checksum file, as its new name is already in use: " + return_display_path(file_path, base_directory), message_destination)
+            not_renamed += 1
+            continue
+        try:
+            os.rename(file_path, new_file_path)
+            renamed += 1
+        except OSError as error:
+            output_message("* Unable to upgrade checksum file: " + return_display_path(file_path, base_directory) + " (" + describe_os_error(error) + ")", message_destination)
+            not_renamed += 1
+    return renamed, not_renamed
 
 def return_quick_guide():
 
