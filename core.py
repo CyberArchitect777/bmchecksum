@@ -46,7 +46,8 @@ def start_upgrade_process(base_directory, message_destination=print):
     Upgrade version 1.0 checksums to version 1.1 if the older checksums are detected.
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
-    :return: True if the operation completed, False if an unknown error stopped it
+    :return: True if the operation completed, False if an unknown error stopped it or a
+    directory of checksums could not be read
     """
 
     # Ensure that any unknown errors are displayed to the user as part of the program execution
@@ -63,6 +64,7 @@ def start_upgrade_process(base_directory, message_destination=print):
         if older_version_found == True:
             start_date = datetime.now()
             files_processed = 0
+            unreadable_directories = []
             # Check for existing MD5 current version checksum directories
             if os.path.exists(os.path.join(base_directory, "bm11-md5sums")):
                 output_message("Current version of MD5 checksum data found. Skipping MD5 checksum upgrade...\n", message_destination)
@@ -70,7 +72,7 @@ def start_upgrade_process(base_directory, message_destination=print):
                 output_message("Upgrading legacy MD5 checksums to current format...\n", message_destination)
                 # Rename the bm-md5sums directory to bm11-md5sums
                 os.rename(os.path.join(base_directory, "bm-md5sums"), os.path.join(base_directory, "bm11-md5sums"))
-                file_paths = create_file_list(os.path.join(base_directory, "bm11-md5sums"))
+                file_paths = create_file_list(os.path.join(base_directory, "bm11-md5sums"), unreadable_directories)
                 for file_path in file_paths:
                     # Rename the files in the new bm11-md5sums directory to have an .md5 extension
                     os.rename(file_path, file_path + ".md5")
@@ -81,13 +83,18 @@ def start_upgrade_process(base_directory, message_destination=print):
             elif os.path.exists(os.path.join(base_directory, "bm-sha1sums")):
                 output_message("Upgrading legacy SHA-1 checksums to current format...\n", message_destination)
                 os.rename(os.path.join(base_directory, "bm-sha1sums"), os.path.join(base_directory, "bm11-sha1sums"))
-                file_paths = create_file_list(os.path.join(base_directory, "bm11-sha1sums"))
+                file_paths = create_file_list(os.path.join(base_directory, "bm11-sha1sums"), unreadable_directories)
                 for file_path in file_paths:
                     os.rename(file_path, file_path + ".sha1")
                     files_processed += 1
             end_date = datetime.now()
             time_elapsed = end_date - start_date
             output_message("Checksum upgrade complete. " + str(files_processed) + " checksum files(s) upgraded. The operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+            # Checksum files inside a directory that could not be read have not been upgraded
+            if len(unreadable_directories) > 0:
+                report_unreadable_directories(unreadable_directories, base_directory, message_destination)
+                output_message("\nThe checksum files inside the directories listed above have not been upgraded and need upgrading by hand.\n", message_destination)
+                return False
         else:
             output_message("No legacy BMChecksum files found.", message_destination)
         return True
@@ -166,8 +173,10 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
         # Store current date and time for later use
         start_date = datetime.now()
         output_message("Seeking out all directories holding checksum data...\n", message_destination)
-        checksum_directories = find_checksum_directories(base_directory)
+        unreadable_directories = []
+        checksum_directories = find_checksum_directories(base_directory, unreadable_directories)
         if len(checksum_directories) == 0:
+            report_unreadable_directories(unreadable_directories, base_directory, message_destination)
             output_message("No verification data could be found in any directory. Aborting...\n", message_destination)
             return False
         else:
@@ -186,6 +195,11 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
                     if start_verification_process(directory, True, message_destination) != True:
                         all_verified = False
                     directories_verified += 1
+            # Directories that could not be searched may hold checksum data that has not been verified
+            if len(unreadable_directories) > 0:
+                all_verified = False
+                report_unreadable_directories(unreadable_directories, base_directory, message_destination)
+                output_message("  These directories could not be searched for checksum data, so anything inside them has not been verified.\n", message_destination)
             # Remind the user of every directory still holding legacy data so that none are overlooked
             if len(legacy_directories) > 0:
                 all_verified = False
@@ -201,18 +215,20 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
         documentUnknownError(error, message_destination)
         return False
 
-def find_checksum_directories(base_directory):
+def find_checksum_directories(base_directory, unreadable_directories=None):
 
     """
     Walk the base directory, including the base directory itself, and find every directory
     holding at least one checksum folder of either the current or the legacy standard.
     :param base_directory: The base directory to walk through
+    :param unreadable_directories: An optional list that any directory which could not be read
+    is added to, as an OSError, as checksum data inside it could not be looked for
     :return: A list of tuples holding the directory path, whether current checksum data was
     found and whether legacy checksum data was found
     """
 
     checksum_directories = []
-    for root, dirs, files in os.walk(base_directory):
+    for root, dirs, files in os.walk(base_directory, onerror=unreadable_directories.append if unreadable_directories is not None else None):
         # Do not descend into checksum folders as they hold checksum data rather than original files.
         # Sorting is also done here to ensure that directories are reported in a predictable order.
         dirs[:] = sorted(directory for directory in dirs if directory not in ("bm11-md5sums", "bm11-sha1sums", "bm-md5sums", "bm-sha1sums"))
@@ -268,7 +284,8 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
             if omit_statistics == False:
                 start_date = datetime.now()
             output_message("Verifying based on files and checksums available...\n", message_destination)
-            file_paths = create_file_list(absolute_path)
+            unreadable_directories = []
+            file_paths = create_file_list(absolute_path, unreadable_directories)
             error_flag = False
             # Create processed list to hold a count of actual, md5 and sha1 files as well as a count of all errors
             processed = [0, 0, 0, 0]
@@ -281,13 +298,17 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                     algorithms.append("md5")
                 if sha1_present == 1:
                     algorithms.append("sha1")
-                file_checksums = calculate_checksums(file_path, algorithms)
-                if md5_present == 1:
-                    file_md5 = file_checksums["md5"]
-                if sha1_present == 1:
-                    file_sha1 = file_checksums["sha1"]
                 # Calculate the relative paths of the files
                 relative_path = os.path.relpath(file_path, absolute_path)
+                # A file that cannot be read is reported as an error and verification continues with
+                # the next file. Missing checksums are still reported for it below.
+                try:
+                    file_checksums = calculate_checksums(file_path, algorithms)
+                except OSError as error:
+                    file_checksums = None
+                    output_message("* Unable to read file, so it could not be verified: " + relative_path + " (" + describe_os_error(error) + ")", message_destination)
+                    processed[3] += 1
+                    error_flag = True
                 if md5_present == 1:
                     # Check to see if the md5 checksum file exists and report it if not.
                     if not os.path.exists(os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5")):
@@ -298,10 +319,15 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                         # Add one to the count of md5 files found
                         processed[1] += 1
                         # Read the MD5 checksum from the file and check if the stored checksum matches the one from the actual file
-                        with open(os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5"), "r") as md5_file:
-                            # Read md5 checksum after stripping newline character for compatibility with Bash version of program
-                            checksum_md5 = (md5_file.read()).rstrip()
-                            if file_md5 != checksum_md5:
+                        if file_checksums is not None:
+                            try:
+                                checksum_md5 = read_stored_checksum(os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5"))
+                            except (OSError, UnicodeDecodeError) as error:
+                                checksum_md5 = None
+                                output_message("* Unable to read MD5 checksum file, so the file could not be verified: " + relative_path + " (" + describe_os_error(error) + ")", message_destination)
+                                processed[3] += 1
+                                error_flag = True
+                            if checksum_md5 is not None and file_checksums["md5"] != checksum_md5:
                                 output_message("* File does not match MD5 checksum: " + os.path.relpath(file_path, absolute_path), message_destination)
                                 processed[3] += 1
                                 error_flag = True
@@ -315,15 +341,20 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                         # Add one to the count of sha1 files found
                         processed[2] += 1
                         # Read the SHA1 checksum from the file and check if the stored checksum matches the one from the actual file
-                        with open(os.path.join(absolute_path, "bm11-sha1sums", relative_path + ".sha1"), "r") as sha1_file:
-                            # Read sha1 checksum after stripping newline character for compatibility with Bash version of program
-                            checksum_sha1 = (sha1_file.read()).rstrip()
-                            if file_sha1 != checksum_sha1:
-                                output_message("* File does not match SHA-1 checksum: " + os.path.relpath(file_path, absolute_path), message_destination)           
+                        if file_checksums is not None:
+                            try:
+                                checksum_sha1 = read_stored_checksum(os.path.join(absolute_path, "bm11-sha1sums", relative_path + ".sha1"))
+                            except (OSError, UnicodeDecodeError) as error:
+                                checksum_sha1 = None
+                                output_message("* Unable to read SHA-1 checksum file, so the file could not be verified: " + relative_path + " (" + describe_os_error(error) + ")", message_destination)
+                                processed[3] += 1
+                                error_flag = True
+                            if checksum_sha1 is not None and file_checksums["sha1"] != checksum_sha1:
+                                output_message("* File does not match SHA-1 checksum: " + os.path.relpath(file_path, absolute_path), message_destination)
                                 processed[3] += 1
                                 error_flag = True
             if md5_present == 1:
-                md5_file_paths = create_file_list(os.path.join(absolute_path, "bm11-md5sums"))
+                md5_file_paths = create_file_list(os.path.join(absolute_path, "bm11-md5sums"), unreadable_directories)
                 for md5_file_path in md5_file_paths:
                     # Remove bm11-md5sums from the beginning and .md5 from the end of the path
                     actual_file_path = os.path.relpath(md5_file_path, absolute_path)
@@ -332,13 +363,17 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                         processed[3] += 1
                         error_flag = True
             if sha1_present == 1:
-                sha1_file_paths = create_file_list(os.path.join(absolute_path, "bm11-sha1sums"))
+                sha1_file_paths = create_file_list(os.path.join(absolute_path, "bm11-sha1sums"), unreadable_directories)
                 for sha1_file_path in sha1_file_paths:
                     actual_file_path = os.path.relpath(sha1_file_path, absolute_path)
                     if not os.path.exists(os.path.join(absolute_path, actual_file_path[14:-5])):
                         output_message("* SHA-1 checksum available for missing file: " + actual_file_path[14:-5], message_destination)
                         processed[3] += 1
                         error_flag = True
+            # Report any directory, of files or of checksums, that could not be read, as nothing in it was verified
+            if len(unreadable_directories) > 0:
+                processed[3] += report_unreadable_directories(unreadable_directories, absolute_path, message_destination)
+                error_flag = True
             if omit_statistics == False:
                 end_date = datetime.now()
                 time_elapsed = end_date - start_date
@@ -391,7 +426,8 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
     1 = MD5 only
     2 = SHA-1 only
     :param message_destination: The function to call to output the message
-    :return: True if the operation completed, False if an unknown error stopped it
+    :return: True if the operation completed with every file read, False if an unknown error
+    stopped it or any file or directory could not be read
     """
 
     try:
@@ -414,75 +450,151 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
             addition = True
         if addition == True:
             output_message("Existing checksum will not be replaced.", message_destination)
-        file_paths = create_file_list(absolute_path)
+        unreadable_directories = []
+        file_paths = create_file_list(absolute_path, unreadable_directories)
         # Store current date and time for later use
         start_date = datetime.now()
         output_message("\nCalculating new checksums...", message_destination)
         files_processed = 0
+        unreadable_files = 0
         for file_path in file_paths:
-            checksum_written = False
-            # Calculate the checksums required by the mode. Both checksums are calculated from a
-            # single read of the file where both are needed.
-            algorithms = []
-            if mode == 0 or mode == 1:
-                algorithms.append("md5")
-            if mode == 0 or mode == 2:
-                algorithms.append("sha1")
-            file_checksums = calculate_checksums(file_path, algorithms)
-            if mode == 0 or mode == 1:
-                md5_checksum = file_checksums["md5"]
-            if mode == 0 or mode == 2:
-                sha1_checksum = file_checksums["sha1"]
             # Calculate the relative paths of the files and directories
             relative_path = os.path.relpath(file_path, absolute_path)
             relative_dir_path = os.path.relpath(os.path.dirname(file_path), absolute_path)
+            md5_file_path = os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5")
+            sha1_file_path = os.path.join(absolute_path, "bm11-sha1sums", relative_path + ".sha1")
+            # Work out which checksums this file still needs. Existing checksums are never replaced,
+            # so a file that already has every checksum the mode requires does not need to be read.
+            algorithms = []
+            if (mode == 0 or mode == 1) and not os.path.exists(md5_file_path):
+                algorithms.append("md5")
+            if (mode == 0 or mode == 2) and not os.path.exists(sha1_file_path):
+                algorithms.append("sha1")
+            if len(algorithms) == 0:
+                continue
+            # Calculate the checksums needed. Both checksums are calculated from a single read of the
+            # file where both are needed. A file that cannot be read is reported and skipped without
+            # any checksum being written for it, so that it is picked up by a later run.
+            try:
+                file_checksums = calculate_checksums(file_path, algorithms)
+            except OSError as error:
+                output_message("* Unable to read file, so no checksums have been created for it: " + relative_path + " (" + describe_os_error(error) + ")", message_destination)
+                unreadable_files += 1
+                continue
             # Avoid joining a "." segment, which extended-length paths cannot normalize away
             md5_dir_path = os.path.join(absolute_path, "bm11-md5sums", relative_dir_path) if relative_dir_path != "." else os.path.join(absolute_path, "bm11-md5sums")
             sha1_dir_path = os.path.join(absolute_path, "bm11-sha1sums", relative_dir_path) if relative_dir_path != "." else os.path.join(absolute_path, "bm11-sha1sums")
-            # Create a new directory for the new checksums if it doesn't exist
-            if not os.path.exists(md5_dir_path) and (mode == 0 or mode == 1):
-                os.makedirs(md5_dir_path)
-            if not os.path.exists(sha1_dir_path) and (mode == 0 or mode == 2):
-                os.makedirs(sha1_dir_path)
-            # Write the output of the checksum functions to a mirrored directory structure to the 
-            # original files underneath the bm11-md5sums and bm11-sha1sums directories 
-            if not os.path.exists(os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5")) and (mode == 0 or mode == 1):
-                with open(os.path.join(absolute_path, "bm11-md5sums", relative_path + ".md5"), "w") as md5_file:
-                    md5_file.write(md5_checksum)
-                    checksum_written = True
-                md5_file.close()
-            if not os.path.exists(os.path.join(absolute_path, "bm11-sha1sums", relative_path + ".sha1")) and (mode == 0 or mode == 2):
-                with open(os.path.join(absolute_path, "bm11-sha1sums", relative_path + ".sha1"), "w") as sha1_file:
-                    sha1_file.write(sha1_checksum)
-                    checksum_written = True
-                sha1_file.close()
-            if checksum_written == True:
-                files_processed += 1
+            # Write the output of the checksum functions to a mirrored directory structure to the
+            # original files underneath the bm11-md5sums and bm11-sha1sums directories, creating a
+            # new directory for the new checksums if it doesn't exist
+            if "md5" in file_checksums:
+                if not os.path.exists(md5_dir_path):
+                    os.makedirs(md5_dir_path)
+                write_checksum_file(md5_file_path, file_checksums["md5"])
+            if "sha1" in file_checksums:
+                if not os.path.exists(sha1_dir_path):
+                    os.makedirs(sha1_dir_path)
+                write_checksum_file(sha1_file_path, file_checksums["sha1"])
+            files_processed += 1
+        unreadable_directory_count = report_unreadable_directories(unreadable_directories, absolute_path, message_destination)
         end_date = datetime.now()
         time_elapsed = end_date - start_date
         output_message("\nChecksum calculation complete. " + str(files_processed) + " files(s) checksummed. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
+        if unreadable_files > 0 or unreadable_directory_count > 0:
+            output_message("Unreadable files: " + str(unreadable_files) + ". Unreadable directories: " + str(unreadable_directory_count) + ".", message_destination)
+            output_message("Checksums have not been created for anything listed above. Once it can be read, run the calculation again to add them.\n", message_destination)
+            return False
         return True
     except Exception as error:
         documentUnknownError(error, message_destination)
         return False
 
-def create_file_list(absolute_path):
-    
+def create_file_list(absolute_path, unreadable_directories=None):
+
     """
     Create a list of all files in the base directory and all sub-folders
     that are not in the immediate bm11-md5sums and bm11-sha1sums directories.
-    
+
     :param absolute_path: The absolute base path to walk through
+    :param unreadable_directories: An optional list that any directory which could not be read
+    is added to, as an OSError. Without it, unreadable directories would be skipped silently.
     :return: List of file paths
     """
-    
+
+    def record_unreadable_directory(error):
+        if unreadable_directories is not None:
+            unreadable_directories.append(error)
+
     file_paths = []
-    for root, dirs, files in os.walk(absolute_path):
+    for root, dirs, files in os.walk(absolute_path, onerror=record_unreadable_directory):
+        # Make sure that only the "bm11-md5sums" and "bm11-sha1sums" directories directly inside the
+        # base directory are not traversed. Whole names are compared so that a directory such as
+        # "bm11-md5sums-old" is still treated as an ordinary directory of files.
+        if root == absolute_path:
+            dirs[:] = [directory for directory in dirs if directory not in ("bm11-md5sums", "bm11-sha1sums")]
         for file in files:
-            # Make sure that the "bm11-md5sums" and "bm11-sha1sums" directories are not traversed
-            if not root.startswith(os.path.join(absolute_path, "bm11-md5sums")) and not root.startswith(os.path.join(absolute_path, "bm11-sha1sums")):
-                file_paths.append(os.path.join(root, file))
+            file_paths.append(os.path.join(root, file))
     return file_paths
+
+def describe_os_error(error):
+
+    """
+    Return a short description of an operating system error, such as "Permission denied",
+    for display to the user alongside the path it relates to.
+    :param error: The OSError raised
+    :return: The description of the error
+    """
+
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    return str(error)
+
+def report_unreadable_directories(unreadable_directories, base_directory, message_destination=print):
+
+    """
+    Report every directory that could not be read while walking the base directory.
+    :param unreadable_directories: The list of OSErrors recorded by create_file_list
+    :param base_directory: The base directory the reported paths are shown relative to
+    :param message_destination: The function to call to output the message
+    :return: The number of directories reported
+    """
+
+    for error in unreadable_directories:
+        output_message("* Unable to read directory, so its contents could not be processed: " + return_display_path(error.filename, base_directory) + " (" + describe_os_error(error) + ")", message_destination)
+    return len(unreadable_directories)
+
+def read_stored_checksum(checksum_file_path):
+
+    """
+    Read a stored checksum from a checksum file.
+    :param checksum_file_path: The path to the checksum file
+    :return: The checksum, after stripping any trailing newline for compatibility with the Bash
+    version of the program
+    """
+
+    with open(checksum_file_path, "r") as checksum_file:
+        return (checksum_file.read()).rstrip()
+
+def write_checksum_file(checksum_file_path, checksum):
+
+    """
+    Write a checksum to a new checksum file. If the write fails, the partly written file is
+    removed so that it can never later be mistaken for a genuine checksum, and the error is
+    raised again.
+    :param checksum_file_path: The path of the checksum file to create
+    :param checksum: The checksum to write
+    """
+
+    try:
+        with open(checksum_file_path, "w") as checksum_file:
+            checksum_file.write(checksum)
+    except BaseException:
+        try:
+            if os.path.exists(checksum_file_path):
+                os.remove(checksum_file_path)
+        except OSError:
+            pass
+        raise
 
 # The amount of data read from a file at a time when calculating checksums. The size of the
 # chunks has no effect on the checksums produced, only on how quickly files are read.

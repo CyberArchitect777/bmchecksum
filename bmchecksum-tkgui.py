@@ -18,8 +18,18 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import core as bmc
 import tkinter as tk
-from tkinter import filedialog, scrolledtext
+from tkinter import filedialog, messagebox, scrolledtext
 import os
+import queue
+import threading
+
+# How often, in milliseconds, the interface collects messages from a running operation
+MESSAGE_CHECK_INTERVAL = 50
+# The most messages added to the output display in one go, so that the interface stays
+# responsive even when an operation produces a great many messages quickly
+MESSAGES_PER_CHECK = 500
+# Placed on the message queue by a running operation once it has finished
+OPERATION_FINISHED = object()
 
 
 def browse_directory(directory_textbox):
@@ -36,25 +46,6 @@ def browse_directory(directory_textbox):
             )  # Ensure Windows standard paths
         directory_textbox.delete(0, tk.END)
         directory_textbox.insert(0, checksum_directory)
-
-
-def enclosed_output_display(output_display):
-    """
-    This function passes in the output_display variable to ensure any
-    internal functions can access it. It has been done to avoid global
-    variable use
-    :param output_display: The scrolled text widget to display output
-    """
-
-    def update_output_display(message):
-        """
-        Updates the output display with the given message.
-        :param message: The message to display in the output area
-        """
-        output_display.insert(tk.END, message + "\n")
-        output_display.update_idletasks()  # Force the UI to update immediately
-
-    return update_output_display
 
 
 def validate_directory(directory_textbox, buttons):
@@ -83,56 +74,147 @@ def disable_interface_buttons(buttons, state):
             button.config(state=tk.NORMAL)
 
 
-def handle_button_click(button_index, buttons, directory_textbox, output_display):
+def run_operation(button_index, directory, message_queue):
     """
-    Handles the button click event and performs the corresponding action.
+    Runs the operation matching the clicked button. This is run on a separate thread so that
+    the interface stays responsive, and so it must never touch any Tkinter widget. Messages
+    are instead placed on the message queue for the interface to collect.
     :param button_index: The index of the clicked button
-    :param buttons: A list of all buttons widgets
-    :param directory_textbox: A string containing the directory path
-    :param output_display: The passed text widget to display output
+    :param directory: A string containing the directory path
+    :param message_queue: The queue that messages for the output display are placed on
     """
 
-    # Clear the output display and disable buttons
-    output_display.delete(1.0, tk.END),
+    try:
+        if button_index == 0:
+            # Calculate all checksums
+            bmc.start_checksum_process(directory, 0, message_queue.put)
+        elif button_index == 1:
+            # Calculate MD5 checksums
+            bmc.start_checksum_process(directory, 1, message_queue.put)
+        elif button_index == 2:
+            # Calculate SHA-1 checksums
+            bmc.start_checksum_process(directory, 2, message_queue.put)
+        elif button_index == 3:
+            # Verify checksums
+            bmc.start_verification_process(directory, False, message_queue.put)
+        elif button_index == 4:
+            # Verify checksums in all direct subfolders
+            bmc.verify_all_checksums_in_all_direct_subdirectories(
+                directory, message_queue.put
+            )
+        elif button_index == 5:
+            # Upgrade legacy checksums
+            bmc.start_upgrade_process(directory, message_queue.put)
+        elif button_index == 6:
+            # Seek out and verify checksums in every directory holding checksum data
+            bmc.verify_all_checksums_in_all_subdirectories(
+                directory, message_queue.put
+            )
+    finally:
+        # Always tell the interface that the operation is over, so that it is never left locked
+        message_queue.put(OPERATION_FINISHED)
+
+
+def collect_messages(
+    main_window, message_queue, output_display, finish_operation
+):
+    """
+    Moves messages from a running operation onto the output display. This runs on the
+    interface thread and reschedules itself until the operation has finished.
+    :param main_window: The main application window
+    :param message_queue: The queue that the running operation places messages on
+    :param output_display: The scrolled text widget to display output
+    :param finish_operation: The function to call once the operation has finished
+    """
+
+    for _ in range(MESSAGES_PER_CHECK):
+        try:
+            message = message_queue.get_nowait()
+        except queue.Empty:
+            break
+        if message is OPERATION_FINISHED:
+            finish_operation()
+            return
+        output_display.insert(tk.END, message + "\n")
+    main_window.after(
+        MESSAGE_CHECK_INTERVAL,
+        collect_messages,
+        main_window,
+        message_queue,
+        output_display,
+        finish_operation,
+    )
+
+
+def handle_button_click(
+    button_index,
+    main_window,
+    buttons,
+    directory_controls,
+    directory_textbox,
+    output_display,
+    operation_state,
+):
+    """
+    Handles the button click event by starting the corresponding operation on a separate thread.
+    :param button_index: The index of the clicked button
+    :param main_window: The main application window
+    :param buttons: A list of all buttons widgets
+    :param directory_controls: The directory entry and browse button, locked during an operation
+    :param directory_textbox: The Entry widget containing the directory path
+    :param output_display: The passed text widget to display output
+    :param operation_state: A dictionary recording whether an operation is running
+    """
+
+    # Ignore any click that arrives while an operation is already running
+    if operation_state["running"] == True:
+        return
+
+    # Read the directory now, on the interface thread, so the operation works on what was shown
+    directory = directory_textbox.get()
+
+    # Clear the output display and lock the interface until the operation has finished
+    operation_state["running"] = True
+    output_display.delete(1.0, tk.END)
     disable_interface_buttons(buttons, True)
+    disable_interface_buttons(directory_controls, True)
 
-    if button_index == 0:
-        # Calculate all checksums
-        bmc.start_checksum_process(
-            directory_textbox, 0, enclosed_output_display(output_display)
-        )
-    elif button_index == 1:
-        # Calculate MD5 checksums
-        bmc.start_checksum_process(
-            directory_textbox, 1, enclosed_output_display(output_display)
-        )
-    elif button_index == 2:
-        # Calculate SHA-1 checksums
-        bmc.start_checksum_process(
-            directory_textbox, 2, enclosed_output_display(output_display)
-        )
-    elif button_index == 3:
-        # Verify checksums
-        bmc.start_verification_process(
-            directory_textbox, False, enclosed_output_display(output_display)
-        )
-    elif button_index == 4:
-        # Verify checksums in all direct subfolders
-        bmc.verify_all_checksums_in_all_direct_subdirectories(
-            directory_textbox, enclosed_output_display(output_display)
-        )
-    elif button_index == 5:
-        # Upgrade legacy checksums
-        bmc.start_upgrade_process(
-            directory_textbox, enclosed_output_display(output_display)
-        )
-    elif button_index == 6:
-        # Seek out and verify checksums in every directory holding checksum data
-        bmc.verify_all_checksums_in_all_subdirectories(
-            directory_textbox, enclosed_output_display(output_display)
-        )
+    def finish_operation():
+        """
+        Unlocks the interface once the operation has finished.
+        """
+        operation_state["running"] = False
+        disable_interface_buttons(directory_controls, False)
+        # Only enable the buttons if the directory is still a valid one
+        validate_directory(directory_textbox, buttons)
 
-    disable_interface_buttons(buttons, False)
+    message_queue = queue.Queue()
+    threading.Thread(
+        target=run_operation,
+        args=(button_index, directory, message_queue),
+        daemon=True,
+    ).start()
+    collect_messages(main_window, message_queue, output_display, finish_operation)
+
+
+def handle_window_close(main_window, operation_state):
+    """
+    Closes the application, first asking the user to confirm if an operation is still running,
+    as closing the window stops that operation before it has finished.
+    :param main_window: The main application window
+    :param operation_state: A dictionary recording whether an operation is running
+    """
+
+    if operation_state["running"] == True:
+        if not messagebox.askyesno(
+            "Operation in progress",
+            "An operation is still running. Closing BMChecksum now will stop it before it "
+            "has finished, and its results will be incomplete.\n\nClose anyway?",
+            icon=messagebox.WARNING,
+            default=messagebox.NO,
+        ):
+            return
+    main_window.destroy()
 
 
 def main():
@@ -188,12 +270,21 @@ def main():
     directory_frame.grid(row=5, column=0, padx=5, pady=5, sticky=tk.EW)
     tk.Label(directory_frame, text="Directory:").pack(side=tk.LEFT, padx=5, pady=5)
     directory_textbox = tk.Entry(directory_frame)
-    tk.Button(
+    browse_button = tk.Button(
         directory_frame,
         text="Browse",
         command=lambda: browse_directory(directory_textbox),
-    ).pack(side=tk.RIGHT, padx=5, pady=5)
+    )
+    browse_button.pack(side=tk.RIGHT, padx=5, pady=5)
     directory_textbox.pack(padx=5, pady=5, fill=tk.X, expand=True)
+    # The directory cannot be changed while an operation is running
+    directory_controls = [directory_textbox, browse_button]
+
+    # Records whether an operation is running, so that the interface can be locked meanwhile
+    operation_state = {"running": False}
+    main_window.protocol(
+        "WM_DELETE_WINDOW", lambda: handle_window_close(main_window, operation_state)
+    )
 
     # Button panel
 
@@ -233,7 +324,13 @@ def main():
             )
         buttons[index].config(
             command=lambda idx=index: handle_button_click(
-                idx, buttons, directory_textbox.get(), output_display
+                idx,
+                main_window,
+                buttons,
+                directory_controls,
+                directory_textbox,
+                output_display,
+                operation_state,
             )
         )
 

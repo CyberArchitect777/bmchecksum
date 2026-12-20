@@ -120,6 +120,11 @@ class BMChecksumGUI(App):
         self.dir_input.bind(text=self.check_directory_validity)
         browse_button = Button(text="Browse", size_hint_x=1, font_size="14sp")
         browse_button.bind(on_release=self.open_dir_selector)
+        # The directory cannot be changed while an operation is running
+        self.directory_controls = [self.dir_input, browse_button]
+        # Records whether an operation is running, so that the interface can be locked meanwhile
+        self.operation_running = False
+        Window.bind(on_request_close=self.handle_window_close)
         dir_layout.add_widget(self.dir_input)
         dir_layout.add_widget(browse_button)
         self.layout.add_widget(dir_layout)
@@ -128,49 +133,15 @@ class BMChecksumGUI(App):
 
         self.button_layout = GridLayout(cols=1)
 
+        # Each button starts its operation through begin_operation, which runs on the interface thread
         buttons = [
-            (
-                "Calculate All Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(0), daemon=True
-                ).start(),
-            ),
-            (
-                "Calculate MD5 Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(1), daemon=True
-                ).start(),
-            ),
-            (
-                "Calculate SHA-1 Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(2), daemon=True
-                ).start(),
-            ),
-            (
-                "Verify Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(3), daemon=True
-                ).start(),
-            ),
-            (
-                "Verify Checksums In Subfolders",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(4), daemon=True
-                ).start(),
-            ),
-            (
-                "Upgrade Legacy Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(5), daemon=True
-                ).start(),
-            ),
-            (
-                "Seek And Verify All Checksums",
-                lambda _: threading.Thread(
-                    target=lambda: self.start_operation(6), daemon=True
-                ).start(),
-            ),
+            ("Calculate All Checksums", lambda _: self.begin_operation(0)),
+            ("Calculate MD5 Checksums", lambda _: self.begin_operation(1)),
+            ("Calculate SHA-1 Checksums", lambda _: self.begin_operation(2)),
+            ("Verify Checksums", lambda _: self.begin_operation(3)),
+            ("Verify Checksums In Subfolders", lambda _: self.begin_operation(4)),
+            ("Upgrade Legacy Checksums", lambda _: self.begin_operation(5)),
+            ("Seek And Verify All Checksums", lambda _: self.begin_operation(6)),
         ]
 
         # The first button sits on a row of its own stretched across the full width, with every
@@ -200,61 +171,107 @@ class BMChecksumGUI(App):
 
         return self.layout
 
-    def clear_output_display(self):
+    def begin_operation(self, button_index):
         """
-        Designed to allow a thread other than the main one to clear the output display.
-        """
-        Clock.schedule_once(lambda dt: self.immediately_clear_output_display())
-
-    def immediately_clear_output_display(self):
-        """
-        Immediately clears the output display.
-        """
-        self.output_display.text = ""
-
-    def start_operation(self, button_index):
-        """
-        Starts the operation based on the button index.
+        Prepares the interface and starts the operation on a separate thread. This runs on the
+        interface thread, so it is the only place the interface is changed before the operation.
         :button_index: The index number of the button that was pressed.
         """
-        # Clear the output display
-        self.clear_output_display()
+        # Ignore any press that arrives while an operation is already running
+        if self.operation_running == True:
+            return
 
-        # Disable all buttons to prevent multiple clicks
-        for button in self.action_buttons:
-            button.disabled = True
+        # Read the directory now, on the interface thread, so the operation works on what was shown
+        directory = self.dir_input.text
 
-        # Start the appropriate thread based on the button index
-        if button_index == 0:
-            bmc.start_checksum_process(
-                self.dir_input.text, 0, self.update_output_display
-            )
-        elif button_index == 1:
-            bmc.start_checksum_process(
-                self.dir_input.text, 1, self.update_output_display
-            )
-        elif button_index == 2:
-            bmc.start_checksum_process(
-                self.dir_input.text, 2, self.update_output_display
-            )
-        elif button_index == 3:
-            bmc.start_verification_process(
-                self.dir_input.text, False, self.update_output_display
-            )
-        elif button_index == 4:
-            bmc.verify_all_checksums_in_all_direct_subdirectories(
-                self.dir_input.text, self.update_output_display
-            )
-        elif button_index == 5:
-            bmc.start_upgrade_process(self.dir_input.text, self.update_output_display)
-        elif button_index == 6:
-            bmc.verify_all_checksums_in_all_subdirectories(
-                self.dir_input.text, self.update_output_display
-            )
+        # Clear the output display and lock the interface until the operation has finished
+        self.operation_running = True
+        self.output_display.text = ""
+        for widget in self.action_buttons + self.directory_controls:
+            widget.disabled = True
 
-        # Re-enable buttons after the operation is complete
-        for button in self.action_buttons:
-            button.disabled = False
+        threading.Thread(
+            target=self.start_operation, args=(button_index, directory), daemon=True
+        ).start()
+
+    def start_operation(self, button_index, directory):
+        """
+        Runs the operation based on the button index. This runs on a separate thread, so it must
+        never change the interface directly. Messages reach it through update_output_display.
+        :button_index: The index number of the button that was pressed.
+        :directory: The directory to run the operation on.
+        """
+        try:
+            if button_index == 0:
+                bmc.start_checksum_process(directory, 0, self.update_output_display)
+            elif button_index == 1:
+                bmc.start_checksum_process(directory, 1, self.update_output_display)
+            elif button_index == 2:
+                bmc.start_checksum_process(directory, 2, self.update_output_display)
+            elif button_index == 3:
+                bmc.start_verification_process(
+                    directory, False, self.update_output_display
+                )
+            elif button_index == 4:
+                bmc.verify_all_checksums_in_all_direct_subdirectories(
+                    directory, self.update_output_display
+                )
+            elif button_index == 5:
+                bmc.start_upgrade_process(directory, self.update_output_display)
+            elif button_index == 6:
+                bmc.verify_all_checksums_in_all_subdirectories(
+                    directory, self.update_output_display
+                )
+        finally:
+            # Always unlock the interface afterwards, on the interface thread. This is scheduled
+            # after every message from the operation, so it runs once they are all displayed.
+            Clock.schedule_once(lambda dt: self.finish_operation())
+
+    def finish_operation(self):
+        """
+        Unlocks the interface once the operation has finished.
+        """
+        self.operation_running = False
+        for widget in self.directory_controls:
+            widget.disabled = False
+        # Only enable the buttons if the directory is still a valid one
+        self.check_directory_validity(self.dir_input)
+
+    def handle_window_close(self, *args):
+        """
+        Asks the user to confirm before closing while an operation is still running, as closing
+        the window stops that operation before it has finished.
+        :return: True to keep the window open, False to let it close.
+        """
+        if self.operation_running == False:
+            return False
+
+        content = BoxLayout(orientation="vertical", spacing=10, padding=10)
+        message = Label(
+            text="An operation is still running. Closing BMChecksum now will stop it before it "
+            "has finished, and its results will be incomplete.\n\nClose anyway?",
+            halign="center",
+            valign="middle",
+            font_size="14sp",
+        )
+        message.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        content.add_widget(message)
+        button_row = BoxLayout(size_hint_y=None, height=50, spacing=5)
+        close_button = Button(text="Close anyway", font_size="14sp")
+        keep_button = Button(text="Keep running", font_size="14sp")
+        button_row.add_widget(close_button)
+        button_row.add_widget(keep_button)
+        content.add_widget(button_row)
+        popup = Popup(
+            title="Operation in progress",
+            content=content,
+            size_hint=(0.6, 0.4),
+            auto_dismiss=False,
+        )
+        close_button.bind(on_release=lambda _: self.stop())
+        keep_button.bind(on_release=popup.dismiss)
+        popup.open()
+        return True
 
     def update_output_display(self, text):
         """
@@ -280,6 +297,9 @@ class BMChecksumGUI(App):
         :args: Additional unneeded arguments.
         :return: True if valid, False otherwise.
         """
+        # Leave the buttons locked while an operation is running
+        if self.operation_running == True:
+            return
         # Check if the directory exists and is a directory
         if os.path.isdir(directory.text):
             # Enable buttons based on the selected directory
@@ -323,10 +343,9 @@ class BMChecksumGUI(App):
         :instance: The button instance that triggered the event.
         """
         if self.filechooser.selection:
+            # Setting the text also enables the buttons through check_directory_validity
             self.dir_input.text = self.filechooser.selection[0]
             self.dir_input.cursor = (0, 0)
-            for button in self.action_buttons:
-                button.disabled = False
         self.dir_popup.dismiss()
 
 
