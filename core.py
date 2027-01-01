@@ -16,8 +16,10 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import errno
 import hashlib
 import os
+import stat
 import traceback
 from datetime import datetime
 
@@ -182,7 +184,8 @@ def return_quick_guide():
         "  Converts checksum version 1.0 data (bm-md5sums and bm-sha1sums) in the chosen",
         "  directory to the current version 1.1, without recalculating any checksums.",
         "",
-        "Lines starting with * report a problem that needs attention.",
+        "Lines starting with * report a problem that needs attention. Lines starting with Note:",
+        "are for information only. Links to directories are not followed, and are noted.",
     ]
 
 def documentUnknownError(exception_error, message_destination=print):
@@ -206,7 +209,8 @@ def verify_all_checksums_in_all_direct_subdirectories(base_directory, message_de
     :param base_directory: The base directory to walk through
     :param message_destination: The function to call to output the message
     :return: True if every direct subdirectory was verified without a single problem being
-    found, otherwise False (including subdirectories holding no verification data)
+    found, otherwise False (including subdirectories holding no verification data, or there
+    being no subdirectories at all)
     """
 
     try:
@@ -222,6 +226,10 @@ def verify_all_checksums_in_all_direct_subdirectories(base_directory, message_de
             # If entries is a directory, add it to the list
             if os.path.isdir(os.path.join(base_directory, entries)):
                 dir_list.append(entries)
+        # Nothing would be verified without any subdirectories, so this must not look like a success
+        if len(dir_list) == 0:
+            output_message("No direct subdirectories could be found to verify. Aborting...\n", message_destination)
+            return False
         # For each directory in the list, verify the checksums
         all_verified = True
         for directory in dir_list:
@@ -277,8 +285,13 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
         start_date = datetime.now()
         output_message("Seeking out all " + directory_description + " holding checksum data...\n", message_destination)
         unreadable_directories = []
-        checksum_directories = find_checksum_directories(base_directory, unreadable_directories, top_level_only)
+        linked_directories = []
+        checksum_directories = find_checksum_directories(base_directory, unreadable_directories, top_level_only, linked_directories)
+        # Links inside a directory that is about to be verified are reported by its own verification
+        current_directories = [directory for directory, current_data_found, _ in checksum_directories if current_data_found == True]
+        linked_directories = [directory for directory in linked_directories if not is_inside_any_directory(directory, current_directories)]
         if len(checksum_directories) == 0:
+            report_linked_directories(linked_directories, base_directory, message_destination)
             report_unreadable_directories(unreadable_directories, base_directory, message_destination)
             output_message("No verification data could be found in any directory. Aborting...\n", message_destination)
             return False
@@ -298,6 +311,9 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
                     if start_verification_process(directory, True, message_destination) != True:
                         all_verified = False
                     directories_verified += 1
+            if len(linked_directories) > 0:
+                report_linked_directories(linked_directories, base_directory, message_destination)
+                output_message("", message_destination)
             # Directories that could not be searched may hold checksum data that has not been verified
             if len(unreadable_directories) > 0:
                 all_verified = False
@@ -318,7 +334,7 @@ def verify_all_checksums_in_all_subdirectories(base_directory, message_destinati
         documentUnknownError(error, message_destination)
         return False
 
-def find_checksum_directories(base_directory, unreadable_directories=None, top_level_only=False):
+def find_checksum_directories(base_directory, unreadable_directories=None, top_level_only=False, linked_directories=None):
 
     """
     Walk the base directory, including the base directory itself, and find every directory
@@ -328,6 +344,8 @@ def find_checksum_directories(base_directory, unreadable_directories=None, top_l
     is added to, as an OSError, as checksum data inside it could not be looked for
     :param top_level_only: If True, the directories below a directory holding checksum data are
     not searched, so only the top level directories holding checksum data are found
+    :param linked_directories: An optional list that the path of any link to a directory is added
+    to, as links are not followed when searching
     :return: A list of tuples holding the directory path, whether current checksum data was
     found and whether legacy checksum data was found
     """
@@ -344,6 +362,8 @@ def find_checksum_directories(base_directory, unreadable_directories=None, top_l
             # When only top level checksum data is wanted, search no further below this directory
             if top_level_only == True:
                 dirs[:] = []
+        if linked_directories is not None:
+            linked_directories.extend(find_links(root, dirs))
     return checksum_directories
 
 def return_display_path(directory, base_directory):
@@ -393,7 +413,8 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                 start_date = datetime.now()
             output_message("Verifying based on files and checksums available...\n", message_destination)
             unreadable_directories = []
-            file_paths = create_file_list(absolute_path, unreadable_directories)
+            linked_directories = []
+            file_paths = create_file_list(absolute_path, unreadable_directories, linked_directories)
             error_flag = False
             # Create processed list to hold a count of actual, md5 and sha1 files as well as a count of all errors
             processed = [0, 0, 0, 0]
@@ -461,23 +482,16 @@ def start_verification_process(absolute_path, omit_statistics, message_destinati
                                 output_message("* File does not match SHA-1 checksum: " + os.path.relpath(file_path, absolute_path), message_destination)
                                 processed[3] += 1
                                 error_flag = True
+            # Account for every file held in the checksum folders
+            record_errors = 0
             if md5_present == 1:
-                md5_file_paths = create_file_list(os.path.join(absolute_path, "bm11-md5sums"), unreadable_directories)
-                for md5_file_path in md5_file_paths:
-                    # Remove bm11-md5sums from the beginning and .md5 from the end of the path
-                    actual_file_path = os.path.relpath(md5_file_path, absolute_path)
-                    if not os.path.exists(os.path.join(absolute_path, actual_file_path[13:-4])):
-                        output_message("* MD5 checksum available for missing file: " + actual_file_path[13:-4], message_destination)
-                        processed[3] += 1
-                        error_flag = True
+                record_errors += check_checksum_records(absolute_path, "bm11-md5sums", ".md5", "MD5", linked_directories, unreadable_directories, message_destination)
             if sha1_present == 1:
-                sha1_file_paths = create_file_list(os.path.join(absolute_path, "bm11-sha1sums"), unreadable_directories)
-                for sha1_file_path in sha1_file_paths:
-                    actual_file_path = os.path.relpath(sha1_file_path, absolute_path)
-                    if not os.path.exists(os.path.join(absolute_path, actual_file_path[14:-5])):
-                        output_message("* SHA-1 checksum available for missing file: " + actual_file_path[14:-5], message_destination)
-                        processed[3] += 1
-                        error_flag = True
+                record_errors += check_checksum_records(absolute_path, "bm11-sha1sums", ".sha1", "SHA-1", linked_directories, unreadable_directories, message_destination)
+            if record_errors > 0:
+                processed[3] += record_errors
+                error_flag = True
+            report_linked_directories(linked_directories, absolute_path, message_destination)
             # Report any directory, of files or of checksums, that could not be read, as nothing in it was verified
             if len(unreadable_directories) > 0:
                 processed[3] += report_unreadable_directories(unreadable_directories, absolute_path, message_destination)
@@ -535,7 +549,7 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
     2 = SHA-1 only
     :param message_destination: The function to call to output the message
     :return: True if the operation completed with every file read, False if an unknown error
-    stopped it or any file or directory could not be read
+    stopped it, any file or directory could not be read or any checksum could not be created
     """
 
     try:
@@ -559,12 +573,15 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
         if addition == True:
             output_message("Existing checksum will not be replaced.", message_destination)
         unreadable_directories = []
-        file_paths = create_file_list(absolute_path, unreadable_directories)
+        linked_directories = []
+        file_paths = create_file_list(absolute_path, unreadable_directories, linked_directories)
         # Store current date and time for later use
         start_date = datetime.now()
         output_message("\nCalculating new checksums...", message_destination)
         files_processed = 0
         unreadable_files = 0
+        # Checksum files that could not be created because their names would be too long
+        names_too_long = 0
         for file_path in file_paths:
             # Calculate the relative paths of the files and directories
             relative_path = os.path.relpath(file_path, absolute_path)
@@ -595,29 +612,43 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
             # Write the output of the checksum functions to a mirrored directory structure to the
             # original files underneath the bm11-md5sums and bm11-sha1sums directories, creating a
             # new directory for the new checksums if it doesn't exist
+            checksums_to_write = []
             if "md5" in file_checksums:
-                if not os.path.exists(md5_dir_path):
-                    os.makedirs(md5_dir_path)
-                write_checksum_file(md5_file_path, file_checksums["md5"])
+                checksums_to_write.append(("MD5", md5_dir_path, md5_file_path, file_checksums["md5"]))
             if "sha1" in file_checksums:
-                if not os.path.exists(sha1_dir_path):
-                    os.makedirs(sha1_dir_path)
-                write_checksum_file(sha1_file_path, file_checksums["sha1"])
-            files_processed += 1
+                checksums_to_write.append(("SHA-1", sha1_dir_path, sha1_file_path, file_checksums["sha1"]))
+            checksum_written = False
+            for algorithm_name, checksum_dir_path, checksum_file_path, checksum in checksums_to_write:
+                try:
+                    if not os.path.exists(checksum_dir_path):
+                        os.makedirs(checksum_dir_path)
+                    write_checksum_file(checksum_file_path, checksum)
+                    checksum_written = True
+                except OSError as error:
+                    # A name that is too long only affects this one file, so the rest can carry on.
+                    # Any other failure, such as a full disk, still stops the operation.
+                    if is_name_too_long(error, checksum_file_path) == False:
+                        raise
+                    output_message("* Unable to create " + algorithm_name + " checksum, as the name of its checksum file would be too long: " + relative_path, message_destination)
+                    names_too_long += 1
+            if checksum_written == True:
+                files_processed += 1
         unreadable_directory_count = report_unreadable_directories(unreadable_directories, absolute_path, message_destination)
+        report_linked_directories(linked_directories, absolute_path, message_destination)
         end_date = datetime.now()
         time_elapsed = end_date - start_date
         output_message("\nChecksum calculation complete. " + str(files_processed) + " files(s) checksummed. Operation took " + return_human_readable_time_elapsed(time_elapsed) + "\n", message_destination)
         if unreadable_files > 0 or unreadable_directory_count > 0:
             output_message("Unreadable files: " + str(unreadable_files) + ". Unreadable directories: " + str(unreadable_directory_count) + ".", message_destination)
             output_message("Checksums have not been created for anything listed above. Once it can be read, run the calculation again to add them.\n", message_destination)
-            return False
-        return True
+        if names_too_long > 0:
+            output_message("Checksums not created because of long names: " + str(names_too_long) + ". Shorten the names of the files listed above, then run the calculation again to add them.\n", message_destination)
+        return unreadable_files == 0 and unreadable_directory_count == 0 and names_too_long == 0
     except Exception as error:
         documentUnknownError(error, message_destination)
         return False
 
-def create_file_list(absolute_path, unreadable_directories=None):
+def create_file_list(absolute_path, unreadable_directories=None, linked_directories=None):
 
     """
     Create a list of all files in the base directory and all sub-folders
@@ -626,6 +657,8 @@ def create_file_list(absolute_path, unreadable_directories=None):
     :param absolute_path: The absolute base path to walk through
     :param unreadable_directories: An optional list that any directory which could not be read
     is added to, as an OSError. Without it, unreadable directories would be skipped silently.
+    :param linked_directories: An optional list that the path of any link to a directory is added
+    to, as links to directories are not followed
     :return: List of file paths
     """
 
@@ -640,9 +673,109 @@ def create_file_list(absolute_path, unreadable_directories=None):
         # "bm11-md5sums-old" is still treated as an ordinary directory of files.
         if root == absolute_path:
             dirs[:] = [directory for directory in dirs if directory not in ("bm11-md5sums", "bm11-sha1sums")]
+        if linked_directories is not None:
+            linked_directories.extend(find_links(root, dirs))
         for file in files:
             file_paths.append(os.path.join(root, file))
     return file_paths
+
+def find_links(root, directories):
+
+    """
+    Find which of the directories listed by os.walk are links, and so will not be walked into.
+    :param root: The directory holding the directories listed
+    :param directories: The names of the directories
+    :return: The paths of those that are links, in a predictable order
+    """
+
+    return [os.path.join(root, directory) for directory in sorted(directories) if os.path.islink(os.path.join(root, directory))]
+
+def report_linked_directories(linked_directories, base_directory, message_destination=print):
+
+    """
+    Report every link to a directory that was skipped. Links may well be deliberate, so these are
+    notes and not problems: they have no effect on the count of errors or on the final result.
+    :param linked_directories: The paths of the links
+    :param base_directory: The base directory the reported paths are shown relative to
+    :param message_destination: The function to call to output the message
+    """
+
+    for directory in linked_directories:
+        output_message("Note: Link to a directory skipped, so nothing inside it was processed: " + return_display_path(directory, base_directory), message_destination)
+
+def is_inside_any_directory(path, directories):
+
+    """
+    Return whether a path is somewhere inside any of the directories given.
+    :param path: The path to check
+    :param directories: The directories, as paths built from the same base directory
+    :return: True if the path is inside one of them, otherwise False
+    """
+
+    return any(path.startswith(os.path.join(directory, "")) for directory in directories)
+
+def check_checksum_records(absolute_path, checksum_folder, extension, algorithm_name, linked_directories, unreadable_directories, message_destination=print):
+
+    """
+    Account for every file held in a checksum folder, reporting any that is not a checksum file
+    and any whose original file is missing or was not verified.
+    :param absolute_path: The base directory holding the checksum folder
+    :param checksum_folder: The name of the checksum folder
+    :param extension: The extension of its checksum files, ".md5" or ".sha1"
+    :param algorithm_name: The name of the algorithm to display
+    :param linked_directories: The links to directories that were skipped among the original files.
+    Any found inside the checksum folder are added to it.
+    :param unreadable_directories: A list that any directory which could not be read is added to
+    :param message_destination: The function to call to output the message
+    :return: The number of problems found
+    """
+
+    problems = 0
+    checksum_folder_path = os.path.join(absolute_path, checksum_folder)
+    linked_data_directories = list(linked_directories)
+    for checksum_file_path in create_file_list(checksum_folder_path, unreadable_directories, linked_directories):
+        checksum_name = os.path.basename(checksum_file_path)
+        # Every checksum file is the name of its original file followed by the extension
+        if not checksum_name.lower().endswith(extension) or len(checksum_name) == len(extension):
+            output_message("* File in the " + algorithm_name + " checksum folder is not a checksum file: " + os.path.relpath(checksum_file_path, absolute_path), message_destination)
+            problems += 1
+            continue
+        relative_path = os.path.relpath(checksum_file_path, checksum_folder_path)[:-len(extension)]
+        original_file_path = os.path.join(absolute_path, relative_path)
+        # A directory that has taken the name of the original file does not stand in for it
+        if not os.path.exists(original_file_path) or os.path.isdir(original_file_path):
+            output_message("* " + algorithm_name + " checksum available for missing file: " + relative_path, message_destination)
+            problems += 1
+        # Links to directories are not followed, so a file only reachable through one was not verified
+        elif is_inside_any_directory(original_file_path, linked_data_directories):
+            output_message("* " + algorithm_name + " checksum available for a file inside a link to a directory, so it was not verified: " + relative_path, message_destination)
+            problems += 1
+    return problems
+
+def is_name_too_long(error, file_path):
+
+    """
+    Return whether an error creating a file was caused by its name or path being too long.
+    :param error: The OSError raised
+    :param file_path: The path of the file that could not be created
+    :return: True if the name or path was too long, otherwise False
+    """
+
+    if error.errno == errno.ENAMETOOLONG:
+        return True
+    # Windows reports a name of more than 255 UTF-16 units only as an invalid name
+    return os.name == "nt" and len(os.path.basename(file_path).encode("utf-16-le", "surrogatepass")) // 2 > 255
+
+def check_regular_file(file_path):
+
+    """
+    Raise an OSError if a path is not an ordinary file. Opening a named pipe would otherwise wait
+    forever for another program to write to it, and a device may never come to an end.
+    :param file_path: The path to check, following any link
+    """
+
+    if not stat.S_ISREG(os.stat(file_path).st_mode):
+        raise OSError(errno.EINVAL, "Not an ordinary file", file_path)
 
 def describe_os_error(error):
 
@@ -680,6 +813,7 @@ def read_stored_checksum(checksum_file_path):
     version of the program
     """
 
+    check_regular_file(checksum_file_path)
     with open(checksum_file_path, "r") as checksum_file:
         return (checksum_file.read()).rstrip()
 
@@ -728,6 +862,7 @@ def calculate_checksums(file_path, algorithms):
         else:
             raise ValueError("Unsupported checksum algorithm: " + str(algorithm))
 
+    check_regular_file(file_path)
     with open(file_path, "rb") as file:
         for file_chunk in iter(lambda: file.read(CHECKSUM_READ_CHUNK_SIZE), b""):
             for file_hash in file_hashes.values():
@@ -754,4 +889,6 @@ def output_message(message, output_destination=print):
     :param message_destination: The function to call to output the message
     """
 
-    output_destination(message)
+    # File names that are not valid text hold characters that cannot be displayed and would raise an
+    # error, so show those characters as escape codes instead
+    output_destination(message.encode("utf-8", "backslashreplace").decode("utf-8"))

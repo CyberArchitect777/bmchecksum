@@ -2,7 +2,7 @@
 ## By Barrie Millar
 ### A file hashing program to store and later verify the checksums of files
 
-### Version 0.4.0
+### Version 0.4.1
 
 ## Introduction
 
@@ -24,7 +24,7 @@ Earlier versions were not packaged, but every version of the application can sti
 
 https://github.com/CyberArchitect777/bmchecksum/tags
 
-To run version 0.4.0, the standard Python 3 interpreter must be installed and available. The BMChecksum compressed archive should then be extracted to a new directory. The following files should be run based on the application that the user wishes to run.
+To run version 0.4.1, the standard Python 3 interpreter must be installed and available. The BMChecksum compressed archive should then be extracted to a new directory. The following files should be run based on the application that the user wishes to run.
 
 `python3 bmchecksum-cli.py` - To run the command-line version of the program (best done from a command-line interpreter). As the command-line version works via parameters, the instructions printed by this command will help the user proceed further.
 
@@ -81,9 +81,9 @@ When it finishes, the command-line version returns an exit status that scripts a
 
 The GitHub repository is [here](https://github.com/CyberArchitect777/bmchecksum)
 
-The main development branch is located in the root directory. All versions of this software are tagged and can also be acquired with Git. An example of how to do this with the v0.4.0 codebase is:-
+The main development branch is located in the root directory. All versions of this software are tagged and can also be acquired with Git. An example of how to do this with the v0.4.1 codebase is:-
 
-`git checkout v0.4.0`
+`git checkout v0.4.1`
 
 ## Technical
 
@@ -94,6 +94,17 @@ This program was created using the following technologies:
 - Python 3
 
 ### BM-Checksum Versions
+
+0.4.1 - 1st of January, 2027
+
+* Verification now reports a file as missing if a directory of the same name has taken its place. Previously this was not noticed.
+* Verification now reports files in the checksum folders that are not checksum files.
+* Links to directories have never been followed, but this was not mentioned. Each one skipped is now shown as a note, which does not count as an error. Checksums that exist for files inside such a link are reported as errors, as those files have not been verified.
+* Verifying all direct subdirectories now reports a failure if there are none, instead of a success (exit status 2 on the command-line).
+* Named pipes and other special files are now reported as unreadable instead of making the operation wait forever.
+* A file whose name is too long to add .md5 or .sha1 to is now reported, and the remaining files are still checksummed. Previously the operation stopped.
+* File names holding characters that cannot be displayed no longer stop an operation. Those characters are shown as escape codes.
+* As verification is now stricter, checksum data that passed before may report problems that had gone unnoticed.
 
 0.4.0 - 20th of December, 2026
 

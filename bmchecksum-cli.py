@@ -65,8 +65,13 @@ def main():
     The first function run upon program start to provide the command-line interface
     """
 
+    # Show any character that the terminal or output file cannot represent as an escape code,
+    # rather than stopping the operation with an error
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
     print("\nBMChecksum")
-    print("Version 0.4.0")
+    print("Version 0.4.1")
     print("\nPython Edition")
     print("By Barrie Millar")
     print("A file hashing program to store and later verify the checksums of files\n")
