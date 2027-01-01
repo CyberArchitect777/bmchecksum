@@ -99,6 +99,7 @@ This program was created using the following technologies:
 
 * Verification now reports a file as missing if a directory of the same name has taken its place. Previously this was not noticed.
 * Verification now reports files in the checksum folders that are not checksum files.
+* Verification now also reports checksum files that were not used, such as a photo.MD5 beside photo.md5 on systems where capital letters matter, or a checksum folder copied inside another checksum folder. Upgrading legacy checksums no longer overlooks files in such a folder.
 * Links to directories have never been followed, but this was not mentioned. Each one skipped is now shown as a note, which does not count as an error. Checksums that exist for files inside such a link are reported as errors, as those files have not been verified.
 * Verifying all direct subdirectories now reports a failure if there are none, instead of a success (exit status 2 on the command-line).
 * Named pipes and other special files are now reported as unreadable instead of making the operation wait forever.

@@ -76,7 +76,7 @@ def start_upgrade_process(base_directory, message_destination=print):
                 output_message("Upgrading legacy MD5 checksums to current format...\n", message_destination)
                 # Rename the bm-md5sums directory to bm11-md5sums
                 os.rename(os.path.join(base_directory, "bm-md5sums"), os.path.join(base_directory, "bm11-md5sums"))
-                file_paths = create_file_list(os.path.join(base_directory, "bm11-md5sums"), unreadable_directories)
+                file_paths = create_file_list(os.path.join(base_directory, "bm11-md5sums"), unreadable_directories, exclude_checksum_folders=False)
                 # Rename the files in the new bm11-md5sums directory to have an .md5 extension
                 renamed, not_renamed = add_extension_to_checksum_files(file_paths, ".md5", base_directory, message_destination)
                 files_processed += renamed
@@ -87,7 +87,7 @@ def start_upgrade_process(base_directory, message_destination=print):
             elif os.path.exists(os.path.join(base_directory, "bm-sha1sums")):
                 output_message("Upgrading legacy SHA-1 checksums to current format...\n", message_destination)
                 os.rename(os.path.join(base_directory, "bm-sha1sums"), os.path.join(base_directory, "bm11-sha1sums"))
-                file_paths = create_file_list(os.path.join(base_directory, "bm11-sha1sums"), unreadable_directories)
+                file_paths = create_file_list(os.path.join(base_directory, "bm11-sha1sums"), unreadable_directories, exclude_checksum_folders=False)
                 renamed, not_renamed = add_extension_to_checksum_files(file_paths, ".sha1", base_directory, message_destination)
                 files_processed += renamed
                 files_not_upgraded += not_renamed
@@ -648,7 +648,7 @@ def start_checksum_process(absolute_path, mode, message_destination=print):
         documentUnknownError(error, message_destination)
         return False
 
-def create_file_list(absolute_path, unreadable_directories=None, linked_directories=None):
+def create_file_list(absolute_path, unreadable_directories=None, linked_directories=None, exclude_checksum_folders=True):
 
     """
     Create a list of all files in the base directory and all sub-folders
@@ -659,6 +659,8 @@ def create_file_list(absolute_path, unreadable_directories=None, linked_director
     is added to, as an OSError. Without it, unreadable directories would be skipped silently.
     :param linked_directories: An optional list that the path of any link to a directory is added
     to, as links to directories are not followed
+    :param exclude_checksum_folders: Whether to leave out the base directory's own checksum
+    folders. False is for listing a checksum folder itself, where nothing may be overlooked.
     :return: List of file paths
     """
 
@@ -671,7 +673,7 @@ def create_file_list(absolute_path, unreadable_directories=None, linked_director
         # Make sure that only the "bm11-md5sums" and "bm11-sha1sums" directories directly inside the
         # base directory are not traversed. Whole names are compared so that a directory such as
         # "bm11-md5sums-old" is still treated as an ordinary directory of files.
-        if root == absolute_path:
+        if exclude_checksum_folders == True and root == absolute_path:
             dirs[:] = [directory for directory in dirs if directory not in ("bm11-md5sums", "bm11-sha1sums")]
         if linked_directories is not None:
             linked_directories.extend(find_links(root, dirs))
@@ -733,7 +735,7 @@ def check_checksum_records(absolute_path, checksum_folder, extension, algorithm_
     problems = 0
     checksum_folder_path = os.path.join(absolute_path, checksum_folder)
     linked_data_directories = list(linked_directories)
-    for checksum_file_path in create_file_list(checksum_folder_path, unreadable_directories, linked_directories):
+    for checksum_file_path in create_file_list(checksum_folder_path, unreadable_directories, linked_directories, False):
         checksum_name = os.path.basename(checksum_file_path)
         # Every checksum file is the name of its original file followed by the extension
         if not checksum_name.lower().endswith(extension) or len(checksum_name) == len(extension):
@@ -742,9 +744,21 @@ def check_checksum_records(absolute_path, checksum_folder, extension, algorithm_
             continue
         relative_path = os.path.relpath(checksum_file_path, checksum_folder_path)[:-len(extension)]
         original_file_path = os.path.join(absolute_path, relative_path)
+        # An extension such as .MD5 is only the checksum file that verification read if the file
+        # system ignores case. Otherwise it is a separate file whose contents were never checked.
+        if not checksum_name.endswith(extension):
+            used_checksum_path = os.path.join(checksum_folder_path, relative_path + extension)
+            if not os.path.exists(used_checksum_path) or not os.path.samefile(checksum_file_path, used_checksum_path):
+                output_message("* " + algorithm_name + " checksum file was not used, as its extension is not in lower case: " + os.path.relpath(checksum_file_path, absolute_path), message_destination)
+                problems += 1
+                continue
         # A directory that has taken the name of the original file does not stand in for it
         if not os.path.exists(original_file_path) or os.path.isdir(original_file_path):
             output_message("* " + algorithm_name + " checksum available for missing file: " + relative_path, message_destination)
+            problems += 1
+        # The base directory's own checksum folders are not verified as original files
+        elif relative_path.split(os.sep)[0] in ("bm11-md5sums", "bm11-sha1sums"):
+            output_message("* " + algorithm_name + " checksum available for a file inside a checksum folder, so it was not verified: " + relative_path, message_destination)
             problems += 1
         # Links to directories are not followed, so a file only reachable through one was not verified
         elif is_inside_any_directory(original_file_path, linked_data_directories):
